@@ -452,7 +452,7 @@ def test_schema_initialization_is_idempotent_and_does_not_invent_legacy_history(
         ).fetchone() == (0, None, None)
 
 
-def test_legacy_repository_summary_contract_is_unchanged(api):
+def test_study_counts_include_unknown_types_and_lifetime_misses(api):
     _, settings = api
     deck = DeckRepository(settings.database_path).create_with_cards(
         "Mixed", "", "Math",
@@ -467,10 +467,11 @@ def test_legacy_repository_summary_contract_is_unchanged(api):
     cards = repository.list_for_deck(deck.id)
     repository.increment_miss_count(cards[0].id, 2)
     repository.increment_miss_count(cards[2].id, 3)
-    assert repository.summary_counts_by_deck() == {
+    counts, _ = repository.study_counts_by_deck(TODAY.isoformat())
+    assert counts == {
         deck.id: {"multiple_choice": (2, 2), "custom": (1, 3)},
     }
-    assert empty.id not in repository.summary_counts_by_deck()
+    assert empty.id not in counts
 
 
 @pytest.mark.parametrize("action", ["answer", "reveal"])
@@ -504,7 +505,7 @@ def test_non_current_and_completed_submissions_are_explicit_errors(api, action):
     assert [state(settings, card.id) for card in cards] == before
 
 
-@pytest.mark.parametrize("status,wrong_count,revealed", [("correct", 0, 0), ("correct", 1, 1), ("wrong", 1, 0)])
+@pytest.mark.parametrize("status,wrong_count,revealed", [("correct", 0, 0), ("correct", 1, 1), ("wrong", 1, 0), ("wrong", 1, 1)])
 def test_existing_attempts_resume_without_rewriting_history(tmp_path, monkeypatch, status, wrong_count, revealed):
     monkeypatch.setattr(study, "today", lambda: TODAY)
     database_path = tmp_path / "legacy_sessions.db"
@@ -544,7 +545,13 @@ def test_existing_attempts_resume_without_rewriting_history(tmp_path, monkeypatc
             (*row, None) for row in original
         ]
     service = QuizService(repository, database_path)
-    if status == "wrong":
+    if revealed:
+        assert service.grade("legacy", cards[1].id, "multiple_choice", "3").complete is True
+        with closing(sqlite3.connect(database_path)) as connection:
+            assert connection.execute("SELECT * FROM quiz_attempts ORDER BY card_id").fetchall() == [
+                (*row, None) for row in original
+            ]
+    elif status == "wrong":
         assert service.grade("legacy", cards[1].id, "multiple_choice", "4").complete is True
     assert service.advance("legacy").complete is True
     stored_cards = CardRepository(database_path).list_for_deck(deck.id)

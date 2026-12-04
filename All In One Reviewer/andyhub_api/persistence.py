@@ -36,13 +36,7 @@ class StoredModule:
 
 
 class ApiRepository:
-    """Store API data and resumable study sessions beside the deck/card schema.
-
-    One pass_index per attempted card distinguishes retries from queued returns.
-    NULL identifies an original legacy pass without rewriting attempt history.
-    Reveals resolve a pass with status 'correct'; the revealed flag retains the
-    distinction for summaries, while card scheduling records the result as wrong.
-    """
+    """Store API data and resumable study sessions beside the deck/card schema."""
 
     def __init__(self, database_path: str | Path) -> None:
         self.database_path = Path(database_path)
@@ -125,6 +119,8 @@ class ApiRepository:
                 except sqlite3.OperationalError as error:
                     if "duplicate column name" not in str(error):
                         raise
+            # Persist the last attempted queue position to distinguish in-card
+            # retries from returns after restart; NULL preserves legacy history.
             attempt_columns = {
                 row[1] for row in connection.execute("PRAGMA table_info(quiz_attempts)")
             }
@@ -389,33 +385,41 @@ class ApiRepository:
             # NULL denotes a pre-upgrade attempt in its original, unique pass.
             first_in_pass = row is None or (row[3] is not None and row[3] != index)
             # A late double-submit cannot undo a correct answer or reveal.
-            if not first_in_pass and row[0] == "correct":
+            if not first_in_pass and (row[0] == "correct" or (row[3] is None and row[2])):
                 return False
             first_miss = not correct and (row is None or row[1] == 0)
-            status = "correct" if correct or revealed else "wrong"
-            if row is None:
-                connection.execute(
-                    "INSERT INTO quiz_attempts (session_id, card_id, status, wrong_count, revealed, pass_index) "
-                    "VALUES (?, ?, ?, ?, ?, ?)",
-                    (session_id, card_id, status, int(not correct), int(revealed), index),
-                )
-            else:
-                connection.execute(
-                    "UPDATE quiz_attempts SET status = ?, wrong_count = wrong_count + ?, "
-                    "revealed = MAX(revealed, ?), pass_index = ? WHERE session_id = ? AND card_id = ?",
-                    (status, int(not correct), int(revealed), index, session_id, card_id),
-                )
+            self._save_attempt(connection, session_id, card_id, correct, revealed, index)
             if first_miss:
                 connection.execute("UPDATE cards SET times_missed = times_missed + 1 WHERE id = ?", (card_id,))
             if first_in_pass:
                 self._schedule_card(connection, card_id, correct)
                 if not correct and session:
-                    order.append(card_id)
-                    connection.execute(
-                        "UPDATE quiz_sessions SET card_order = ? WHERE id = ?",
-                        (json.dumps(order), session_id),
-                    )
+                    self._requeue_card(connection, session_id, card_id, order)
         return first_miss
+
+    @staticmethod
+    def _save_attempt(
+        connection: sqlite3.Connection, session_id: str, card_id: int,
+        correct: bool, revealed: bool, index: int,
+    ) -> None:
+        connection.execute(
+            "INSERT INTO quiz_attempts (session_id, card_id, status, wrong_count, revealed, pass_index) "
+            "VALUES (?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT (session_id, card_id) DO UPDATE SET "
+            "status = excluded.status, wrong_count = quiz_attempts.wrong_count + excluded.wrong_count, "
+            "revealed = MAX(quiz_attempts.revealed, excluded.revealed), pass_index = excluded.pass_index",
+            (session_id, card_id, "correct" if correct or revealed else "wrong", int(not correct), int(revealed), index),
+        )
+
+    @staticmethod
+    def _requeue_card(
+        connection: sqlite3.Connection, session_id: str, card_id: int, order: list[int],
+    ) -> None:
+        order.append(card_id)
+        connection.execute(
+            "UPDATE quiz_sessions SET card_order = ? WHERE id = ?",
+            (json.dumps(order), session_id),
+        )
 
     @staticmethod
     def _schedule_card(connection: sqlite3.Connection, card_id: int, correct: bool) -> None:

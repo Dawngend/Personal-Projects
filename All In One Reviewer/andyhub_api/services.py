@@ -31,25 +31,26 @@ from generator import (
 from grading import decode_card_options, grade_enumeration, grade_problem_answer, problem_payload
 from repositories import Card, CardRepository, Deck, DeckRepository
 
-from .persistence import ApiRepository, ChatMessageRow, StoredModule
 from . import study
+from .persistence import ApiRepository, ChatMessageRow, StoredModule
 from .schemas import (
     ChatAction,
     ChatMessage,
     Comparison,
     CramItem,
     DeckDetail,
+    DeckProgress,
     DeckReference,
     DeckSummary,
-    DeckProgress,
     EnumerationCard,
+    Formula,
     GenerationJob,
     GenerationRequest,
     GradeResult,
-    ModuleItem,
     MemoryAid,
-    ModuleRef,
     MissedCard,
+    ModuleItem,
+    ModuleRef,
     MultipleChoiceCard,
     NoteContent,
     NoteDetail,
@@ -57,12 +58,11 @@ from .schemas import (
     NoteRequest,
     NoteSection,
     NoteSummary,
-    Formula,
-    SelfCheck,
     ProblemCard,
     QuizCard,
     QuizSession,
     RevealResult,
+    SelfCheck,
     SessionSummary,
     TodayDeck,
     TodayReview,
@@ -81,6 +81,13 @@ LOGGER = logging.getLogger("andyhub.jobs")
 
 def _not_found(kind: str) -> HTTPException:
     return HTTPException(status_code=404, detail={"code": "not_found", "message": f"{kind} was not found"})
+
+
+def _attempt_resolved(attempt: dict | None) -> bool:
+    return bool(attempt and (
+        attempt["status"] == "correct"
+        or (attempt["pass_index"] is None and attempt["revealed"])
+    ))
 
 
 def safe_card(card: Card) -> QuizCard:
@@ -678,7 +685,7 @@ class QuizService:
             matched_tier = outcome.tier if outcome.matched else None
         self.repository.record_attempt(session_id, card_id, correct)
         attempt = self.repository.attempt_for_current_card(session_id, card_id)
-        complete = bool(attempt and attempt["status"] == "correct")
+        complete = _attempt_resolved(attempt)
         if correct:
             feedback = "Correct."
         elif complete:
@@ -706,7 +713,7 @@ class QuizService:
         order = json.loads(session["card_order"])
         if session["current_index"] < len(order):
             attempt = self.repository.attempt_for_current_card(session_id, order[session["current_index"]])
-            if not attempt or attempt["status"] != "correct":
+            if not _attempt_resolved(attempt):
                 raise HTTPException(status_code=409, detail={"code": "card_not_resolved", "message": "Answer correctly or reveal the solution before advancing"})
         self.repository.advance(session_id)
         return self._view(session_id)
@@ -752,6 +759,7 @@ class QuizService:
             card = self.cards.get(order[session["current_index"]])
             if card:
                 current = safe_card(card)
+        # A future entry is a queued return only if its card has already appeared.
         seen = set(order[:session["current_index"] + 1])
         requeued = sum(card_id in seen for card_id in order[session["current_index"] + 1:])
         return QuizSession(
