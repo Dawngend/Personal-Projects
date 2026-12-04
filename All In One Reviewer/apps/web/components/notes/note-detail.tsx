@@ -7,6 +7,48 @@ import { api } from "@/lib/api";
 import { MathText } from "./math-text";
 import styles from "./note-detail.module.css";
 
+function splitNoteBlocks(text: string) {
+  const blocks: { kind: "text" | "code"; source: string }[] = [];
+  const openingFence = /^ {0,3}(`{3,}|~{3,})[^\r\n]*(?:\r?\n|$)/gm;
+  let cursor = 0;
+
+  for (let opening = openingFence.exec(text); opening; opening = openingFence.exec(text)) {
+    if (opening.index > cursor) {
+      blocks.push({ kind: "text", source: text.slice(cursor, opening.index) });
+    }
+
+    const fence = opening[1];
+    const closingFence = new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[\\t ]*(?:\\r?\\n|$)`, "gm");
+    closingFence.lastIndex = openingFence.lastIndex;
+    const closing = closingFence.exec(text);
+    blocks.push({
+      kind: "code",
+      source: text.slice(openingFence.lastIndex, closing?.index ?? text.length),
+    });
+    cursor = closing ? closingFence.lastIndex : text.length;
+    openingFence.lastIndex = cursor;
+  }
+
+  if (cursor < text.length) blocks.push({ kind: "text", source: text.slice(cursor) });
+  return blocks;
+}
+
+function NoteText({ children }: { children: string }) {
+  return (
+    <>
+      {splitNoteBlocks(children).map((block, index) =>
+        block.kind === "code" ? (
+          <pre className={styles.codeBlock} key={index}>
+            <code>{block.source}</code>
+          </pre>
+        ) : (
+          <MathText key={index}>{block.source}</MathText>
+        ),
+      )}
+    </>
+  );
+}
+
 export function NoteDetailView({ noteId }: { noteId: number }) {
   const router = useRouter();
   const note = useQuery({
@@ -73,7 +115,7 @@ export function NoteDetailView({ noteId }: { noteId: number }) {
               <MathText>{section.heading}</MathText>
             </h2>
             <div className={styles.summary}>
-              <MathText>{section.summary}</MathText>
+              <NoteText>{section.summary}</NoteText>
             </div>
             {section.memoryAids.length > 0 && (
               <div className={styles.memoryAids}>
@@ -81,7 +123,7 @@ export function NoteDetailView({ noteId }: { noteId: number }) {
                   <aside className={styles.memoryAid} key={`${aid.label}-${aidIndex}`}>
                     <p className={styles.memoryLabel}>Memory aid · {aid.label}</p>
                     <div className={styles.memoryText}>
-                      <MathText>{aid.text}</MathText>
+                      <NoteText>{aid.text}</NoteText>
                     </div>
                   </aside>
                 ))}
@@ -96,7 +138,7 @@ export function NoteDetailView({ noteId }: { noteId: number }) {
                       <tr>
                         {comparison.columns.map((column, columnIndex) => (
                           <th scope="col" key={`${column}-${columnIndex}`}>
-                            <MathText>{column}</MathText>
+                            <NoteText>{column}</NoteText>
                           </th>
                         ))}
                       </tr>
@@ -107,11 +149,11 @@ export function NoteDetailView({ noteId }: { noteId: number }) {
                           {row.map((cell, cellIndex) =>
                             cellIndex === 0 ? (
                               <th scope="row" key={cellIndex}>
-                                <MathText>{cell}</MathText>
+                                <NoteText>{cell}</NoteText>
                               </th>
                             ) : (
                               <td key={cellIndex}>
-                                <MathText>{cell}</MathText>
+                                <NoteText>{cell}</NoteText>
                               </td>
                             ),
                           )}
@@ -132,7 +174,7 @@ export function NoteDetailView({ noteId }: { noteId: number }) {
                         <MathText>{item.term}</MathText>
                       </dt>
                       <dd>
-                        <MathText>{item.definition}</MathText>
+                        <NoteText>{item.definition}</NoteText>
                       </dd>
                     </div>
                   ))}
@@ -147,7 +189,7 @@ export function NoteDetailView({ noteId }: { noteId: number }) {
                     <strong>
                       <MathText>{item.name}</MathText>
                     </strong>
-                    <MathText>{item.statement}</MathText>
+                    <NoteText>{item.statement}</NoteText>
                   </div>
                 ))}
               </div>
@@ -161,17 +203,17 @@ export function NoteDetailView({ noteId }: { noteId: number }) {
                     key={`${example.problem}-${exampleIndex}`}
                   >
                     <p className={styles.exampleLabel}>Example {exampleIndex + 1}</p>
-                    <MathText>{example.problem}</MathText>
+                    <NoteText>{example.problem}</NoteText>
                     <ol>
                       {example.steps.map((step, stepIndex) => (
                         <li key={`${step}-${stepIndex}`}>
-                          <MathText>{step}</MathText>
+                          <NoteText>{step}</NoteText>
                         </li>
                       ))}
                     </ol>
                     <div className={styles.answer}>
                       <strong>Answer</strong>
-                      <MathText>{example.answer}</MathText>
+                      <NoteText>{example.answer}</NoteText>
                     </div>
                   </article>
                 ))}
@@ -183,7 +225,7 @@ export function NoteDetailView({ noteId }: { noteId: number }) {
                 <ul>
                   {section.commonMistakes.map((mistake) => (
                     <li key={mistake}>
-                      <MathText>{mistake}</MathText>
+                      <NoteText>{mistake}</NoteText>
                     </li>
                   ))}
                 </ul>
@@ -206,7 +248,7 @@ export function NoteDetailView({ noteId }: { noteId: number }) {
                     <MathText>{item.topic}</MathText>
                   </dt>
                   <dd>
-                    <MathText>{item.remember}</MathText>
+                    <NoteText>{item.remember}</NoteText>
                   </dd>
                 </div>
               ))}
@@ -225,9 +267,9 @@ export function NoteDetailView({ noteId }: { noteId: number }) {
                     <MathText>{formula.name}</MathText>
                   </strong>
                   <MathText mathOnly>{formula.expression}</MathText>
-                  <span>
-                    <MathText>{formula.whenToUse}</MathText>
-                  </span>
+                  <div className={styles.formulaUsage}>
+                    <NoteText>{formula.whenToUse}</NoteText>
+                  </div>
                 </div>
               ))}
             </div>
@@ -244,9 +286,9 @@ export function NoteDetailView({ noteId }: { noteId: number }) {
                   <strong>
                     <MathText>{item.question}</MathText>
                   </strong>
-                  <p>
-                    <MathText>{item.answer}</MathText>
-                  </p>
+                  <div className={styles.selfCheckAnswer}>
+                    <NoteText>{item.answer}</NoteText>
+                  </div>
                 </li>
               ))}
             </ol>
