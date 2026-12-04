@@ -1,12 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
+import { useRouter } from "next/navigation";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { addProgress, ProgressBar } from "./progress-bar";
+import { TodayPanel } from "./today-panel";
 import styles from "./study-workspace.module.css";
 
 export function StudyWorkspace() {
+  const router = useRouter();
   const decks = useQuery({ queryKey: ["decks"], queryFn: api.listDecks });
+  const today = useQuery({ queryKey: ["today"], queryFn: api.getToday });
+  const startDue = useMutation({
+    mutationFn: (deckId: number) => api.startSession(deckId, "due"),
+    onSuccess: (session) => router.push(`/study/${session.id}`),
+  });
   const grouped = (decks.data ?? []).reduce<Record<string, typeof decks.data>>((groups, deck) => {
     (groups[deck.subject] ??= []).push(deck);
     return groups;
@@ -35,16 +44,12 @@ export function StudyWorkspace() {
           recall.
         </p>
       </section>
-      <section className={styles.continue} aria-labelledby="continue-title">
-        <div>
-          <p className={styles.kicker}>Current thread</p>
-          <h2 id="continue-title">No session is in progress</h2>
-          <p>Your deck library stays here; focused quiz sessions arrive in the next study phase.</p>
-        </div>
-        <Link href="/decks/new" className={styles.primary}>
-          Create a deck <span aria-hidden="true">→</span>
-        </Link>
-      </section>
+      <TodayPanel
+        today={today}
+        onStart={startDue.mutate}
+        starting={startDue.isPending}
+        startError={startDue.error?.message ?? null}
+      />
       <section className={styles.library} aria-labelledby="library-title">
         <div className={styles.libraryHead}>
           <div>
@@ -72,6 +77,9 @@ export function StudyWorkspace() {
         {Object.entries(grouped).map(([subject, subjectDecks]) => (
           <div className={styles.subject} key={subject}>
             <h3>{subject}</h3>
+            {subjectDecks && (
+              <ProgressBar progress={addProgress(subjectDecks.map((deck) => deck.progress))} />
+            )}
             <div className={styles.deckGrid}>
               {subjectDecks?.map((deck) => (
                 <article className={styles.deck} key={deck.id}>
@@ -82,6 +90,7 @@ export function StudyWorkspace() {
                   <p>
                     {deck.cardCount} cards · {deck.totalMisses} recorded misses
                   </p>
+                  {deck.progress && <ProgressBar progress={deck.progress} />}
                   <div>
                     {Object.entries(deck.questionTypes)
                       .filter(([, count]) => count)

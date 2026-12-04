@@ -62,44 +62,11 @@
   letter-spacing: 0.11em;
   text-transform: uppercase;
 }
-.continue {
-  display: flex;
-  align-items: end;
-  justify-content: space-between;
-  gap: 32px;
-  border: 1px solid var(--mist-line);
-  background: linear-gradient(122deg, var(--mist-paper), var(--orchid-wash));
-  padding: 32px;
-}
-.continue h2,
 .library h2 {
   margin: 9px 0 8px;
   font-family: var(--font-display);
   font-size: 1.6rem;
   letter-spacing: -0.04em;
-}
-.continue p:not(.kicker) {
-  max-width: 510px;
-  margin: 0;
-  color: #585461;
-}
-.primary {
-  flex: none;
-  display: inline-flex;
-  gap: 18px;
-  align-items: center;
-  background: var(--graphite);
-  color: var(--mist-paper);
-  padding: 14px 18px;
-  font-weight: 700;
-  text-decoration: none;
-  transition:
-    transform 0.18s ease,
-    background 0.18s ease;
-}
-.primary:hover {
-  background: var(--orchid-ink);
-  transform: translateY(-2px);
 }
 .library {
   padding-top: 76px;
@@ -151,6 +118,9 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
+.subject > figure {
+  margin-bottom: 14px;
+}
 .deckGrid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
@@ -191,15 +161,6 @@
   }
   .intro {
     padding: 72px 0 48px;
-  }
-  .continue {
-    align-items: start;
-    flex-direction: column;
-    padding: 24px;
-  }
-  .primary {
-    width: 100%;
-    justify-content: space-between;
   }
   .library {
     padding-top: 54px;

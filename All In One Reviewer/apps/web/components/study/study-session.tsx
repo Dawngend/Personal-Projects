@@ -5,7 +5,13 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
-import type { GradeResult, MatchedTier, QuizCard, RevealResult } from "@/lib/contracts";
+import type {
+  GradeResult,
+  MatchedTier,
+  QuizCard,
+  RevealResult,
+  SessionSummary as SessionSummaryData,
+} from "@/lib/contracts";
 import { MathPrompt } from "./math-prompt";
 import styles from "./study-session.module.css";
 
@@ -170,27 +176,36 @@ function Feedback({ grade, reveal }: { grade: GradeResult | null; reveal: Reveal
   );
 }
 
-function MultipleChoiceQuestion({
+/** True for an unmodified key press that is not aimed at a text field. */
+function isPlainKeypress(event: KeyboardEvent) {
+  return !(
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    ["INPUT", "TEXTAREA"].includes((event.target as HTMLElement)?.tagName)
+  );
+}
+
+export function MultipleChoiceQuestion({
   card,
   disabledChoices,
+  correctChoice,
+  resolved,
   onSelect,
   pending,
 }: {
   card: Extract<QuizCard, { type: "multiple_choice" }>;
   disabledChoices: string[];
+  correctChoice: string | null;
+  resolved: boolean;
   onSelect: (value: string) => void;
   pending: boolean;
 }) {
   useEffect(() => {
+    if (resolved) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.altKey ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.shiftKey ||
-        ["INPUT", "TEXTAREA"].includes((event.target as HTMLElement)?.tagName)
-      )
-        return;
+      if (!isPlainKeypress(event)) return;
       const index = Number(event.key) - 1;
       if (
         index >= 0 &&
@@ -203,30 +218,41 @@ function MultipleChoiceQuestion({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [card.options, disabledChoices, onSelect]);
+  }, [card.options, disabledChoices, resolved, onSelect]);
   return (
     <div className={styles.choices} role="radiogroup" aria-label="Answer choices">
       {card.options.map((option, index) => {
-        const disabled = pending || disabledChoices.includes(option);
+        const missed = disabledChoices.includes(option);
+        const correct = option === correctChoice;
+        const stateClass = missed
+          ? styles.choiceMissed
+          : correct
+            ? styles.choiceCorrect
+            : resolved
+              ? styles.choiceLocked
+              : "";
         return (
           <button
             type="button"
             role="radio"
-            aria-checked={false}
-            aria-label={`Option ${index + 1}: ${option}${disabled ? ", incorrect choice disabled" : ""}`}
-            className={`${styles.choice} ${disabled ? styles.choiceMissed : ""}`}
-            disabled={disabled}
+            aria-checked={correct}
+            aria-label={`Option ${index + 1}: ${option}${missed ? ", incorrect choice disabled" : correct ? ", correct answer" : ""}`}
+            className={`${styles.choice} ${stateClass}`}
+            disabled={pending || resolved || missed}
             onClick={() => onSelect(option)}
             key={option}
           >
             <span>{index + 1}</span>
             <MathPrompt>{option}</MathPrompt>
-            {disabled && <b>Missed</b>}
+            {missed && <b>Missed</b>}
+            {correct && <b>Correct</b>}
           </button>
         );
       })}
       <p className={styles.shortcut}>
-        Use 1–{card.options.length} to choose. Incorrect choices disable; choose another to retry.
+        {resolved
+          ? "Press Enter for the next question."
+          : `Use 1–${card.options.length} to choose. Incorrect choices disable; choose another to retry.`}
       </p>
     </div>
   );
@@ -334,6 +360,27 @@ function ProblemQuestion({
   );
 }
 
+function MissedQuestions({ data }: { data: SessionSummaryData }) {
+  // Older APIs send only ids, so fall back to listing those.
+  if (!data.missedCards)
+    return data.missedCardIds.length > 0 ? (
+      <p className={styles.idList}>Missed card IDs: {data.missedCardIds.join(", ")}</p>
+    ) : null;
+  if (data.missedCards.length === 0) return null;
+  return (
+    <>
+      <p className="eyebrow">Missed questions</p>
+      <ol className={styles.missedList}>
+        {data.missedCards.map((card) => (
+          <li key={card.id}>
+            <MathPrompt>{card.prompt}</MathPrompt>
+          </li>
+        ))}
+      </ol>
+    </>
+  );
+}
+
 function SessionSummary({ sessionId, deckId }: { sessionId: string; deckId: number }) {
   const router = useRouter();
   const summary = useQuery({
@@ -379,9 +426,7 @@ function SessionSummary({ sessionId, deckId }: { sessionId: string; deckId: numb
           <dd>{data.complete ? "Yes" : "No"}</dd>
         </div>
       </dl>
-      {data.missedCardIds.length > 0 && (
-        <p className={styles.idList}>Missed card IDs: {data.missedCardIds.join(", ")}</p>
-      )}
+      <MissedQuestions data={data} />
       {data.revealedCardIds.length > 0 && (
         <p className={styles.idList}>Revealed card IDs: {data.revealedCardIds.join(", ")}</p>
       )}
@@ -420,6 +465,7 @@ export function StudySession({ sessionId }: { sessionId: string }) {
   const [grade, setGrade] = useState<GradeResult | null>(null);
   const [reveal, setReveal] = useState<RevealResult | null>(null);
   const [missedChoices, setMissedChoices] = useState<string[]>([]);
+  const [correctChoice, setCorrectChoice] = useState<string | null>(null);
   const card = session.data?.card;
   useEffect(() => {
     if (!card) return;
@@ -428,7 +474,9 @@ export function StudySession({ sessionId }: { sessionId: string }) {
     setGrade(null);
     setReveal(null);
     setMissedChoices([]);
-  }, [sessionId, card?.id]);
+    setCorrectChoice(null);
+    // currentIndex too: a requeued card can come straight back with the same id.
+  }, [sessionId, card?.id, session.data?.currentIndex]);
   const saveAnswer = (value: string) => {
     setAnswer(value);
     if (card) sessionStorage.setItem(draftKey(sessionId, card.id, "answer"), value);
@@ -455,6 +503,19 @@ export function StudySession({ sessionId }: { sessionId: string }) {
     mutationFn: () => api.advanceSession(sessionId),
     onSuccess: (next) => queryClient.setQueryData(["session", sessionId], next),
   });
+  // No card (finished session) means nothing is resolved, so Enter is left alone on the summary.
+  const resolved = Boolean(card && (grade?.complete || reveal));
+  useEffect(() => {
+    if (!resolved || advance.isPending) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Enter" || event.repeat || !isPlainKeypress(event)) return;
+      // Also stops Enter from clicking a focused button a second time.
+      event.preventDefault();
+      advance.mutate();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [resolved, advance.isPending, advance.mutate]);
   if (session.isLoading) return <main className={styles.state}>Restoring your session…</main>;
   if (session.isError || !session.data)
     return (
@@ -470,11 +531,11 @@ export function StudySession({ sessionId }: { sessionId: string }) {
     );
   if (session.data.complete || !card)
     return <SessionSummary sessionId={sessionId} deckId={session.data.deck.id} />;
-  const resolved = Boolean(grade?.complete || reveal);
   const choose = (value: string) =>
     submit.mutate(value, {
       onSuccess: (result) => {
-        if (!result.correct) setMissedChoices((current) => [...new Set([...current, value])]);
+        if (result.correct) setCorrectChoice(value);
+        else setMissedChoices((current) => [...new Set([...current, value])]);
       },
     });
   return (
@@ -485,6 +546,21 @@ export function StudySession({ sessionId }: { sessionId: string }) {
         </Link>
         <span>{session.data.deck.name}</span>
       </header>
+      <div
+        className={styles.progressBar}
+        role="progressbar"
+        aria-label="Session progress"
+        aria-valuemin={0}
+        aria-valuemax={session.data.totalQuestions}
+        aria-valuenow={session.data.currentIndex}
+      >
+        <div
+          style={{ width: `${(session.data.currentIndex / session.data.totalQuestions) * 100}%` }}
+        />
+      </div>
+      {Boolean(session.data.requeued) && (
+        <p className={styles.comingBack}>{session.data.requeued} coming back</p>
+      )}
       <div className={styles.studyGrid}>
         <SessionProgress
           card={card}
@@ -502,6 +578,8 @@ export function StudySession({ sessionId }: { sessionId: string }) {
             <MultipleChoiceQuestion
               card={card}
               disabledChoices={missedChoices}
+              correctChoice={correctChoice}
+              resolved={resolved}
               pending={submit.isPending}
               onSelect={choose}
             />

@@ -24,7 +24,9 @@ import {
   RevealResultSchema,
   type RevealResult,
   SessionSummarySchema,
+  type SessionMode,
   type SessionSummary,
+  TodaySchema,
 } from "@/lib/contracts";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "/api/v1";
@@ -66,9 +68,10 @@ export const api = {
     );
   },
   listDecks: () =>
-    request("/decks", undefined, (body) =>
+    request("/decks?limit=100", undefined, (body) =>
       (body as unknown[]).map((item) => DeckSchema.parse(item)),
     ),
+  getToday: () => request("/review/today", undefined, (body) => TodaySchema.parse(body)),
   getDeck: (deckId: number) =>
     request(`/decks/${deckId}?include=cards`, undefined, (body) => DeckDetailSchema.parse(body)),
   startGeneration: (payload: GenerationRequest) =>
@@ -102,7 +105,7 @@ export const api = {
     ),
   getNoteGeneration: (jobId: string) =>
     request(`/note-jobs/${jobId}`, undefined, (body) => NoteJobSchema.parse(body)),
-  startSession: (deckId: number, mode: "all" | "missed") =>
+  startSession: (deckId: number, mode: SessionMode) =>
     request(
       "/quiz-sessions",
       {

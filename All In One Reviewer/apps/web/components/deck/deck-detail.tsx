@@ -4,8 +4,9 @@ import Link from "next/link";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
-import type { QuizCard } from "@/lib/contracts";
+import type { QuizCard, SessionMode } from "@/lib/contracts";
 import { MathPrompt } from "@/components/study/math-prompt";
+import { ProgressBar } from "./progress-bar";
 import styles from "./deck-detail.module.css";
 
 const labels = {
@@ -54,7 +55,7 @@ export function DeckDetail({ deckId }: { deckId: number }) {
     retry: false,
   });
   const start = useMutation({
-    mutationFn: (mode: "all" | "missed") => api.startSession(deckId, mode),
+    mutationFn: (mode: SessionMode) => api.startSession(deckId, mode),
     onSuccess: (session) => router.push(`/study/${session.id}`),
   });
   if (deck.isLoading) return <main className={styles.state}>Reading your deck…</main>;
@@ -108,9 +109,18 @@ export function DeckDetail({ deckId }: { deckId: number }) {
             Session order, attempts, and progress are stored by the API, so reopening this session
             resumes the same card.
           </p>
+          {data.progress && <ProgressBar progress={data.progress} />}
         </div>
         <div className={styles.actionButtons}>
-          <button type="button" onClick={() => start.mutate("all")} disabled={start.isPending}>
+          <button type="button" onClick={() => start.mutate("due")} disabled={start.isPending}>
+            Start due →
+          </button>
+          <button
+            type="button"
+            className={styles.secondary}
+            onClick={() => start.mutate("all")}
+            disabled={start.isPending}
+          >
             Start all →
           </button>
           <button
