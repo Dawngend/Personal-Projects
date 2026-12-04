@@ -233,6 +233,7 @@ class DatabaseContractTests(unittest.TestCase):
                 connection.close()
             self.assertEqual(columns, [
                 "id", "deck_id", "type", "question", "correct_answer", "options", "times_missed",
+                "srs_box", "srs_due", "last_result",
             ])
         finally:
             temporary_path.unlink(missing_ok=True)
