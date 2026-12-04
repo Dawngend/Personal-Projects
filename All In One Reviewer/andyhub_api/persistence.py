@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timedelta
 import json
 from pathlib import Path
 import sqlite3
@@ -10,6 +11,8 @@ from typing import Any
 from uuid import uuid4
 
 from repositories import open_connection
+
+from . import study
 
 
 @dataclass(frozen=True)
@@ -116,6 +119,30 @@ class ApiRepository:
                 except sqlite3.OperationalError as error:
                     if "duplicate column name" not in str(error):
                         raise
+            attempt_columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(quiz_attempts)")
+            }
+            if "pass_index" not in attempt_columns:
+                try:
+                    connection.execute(
+                        "ALTER TABLE quiz_attempts ADD COLUMN pass_index INTEGER NOT NULL DEFAULT 0"
+                    )
+                except sqlite3.OperationalError as error:
+                    if "duplicate column name" not in str(error):
+                        raise
+                else:
+                    connection.execute(
+                        "UPDATE quiz_attempts SET status = 'revealed' WHERE revealed = 1"
+                    )
+                    # Resume pre-upgrade sessions at their original card positions.
+                    for session_id, card_order in connection.execute(
+                        "SELECT id, card_order FROM quiz_sessions"
+                    ).fetchall():
+                        for index, card_id in enumerate(json.loads(card_order)):
+                            connection.execute(
+                                "UPDATE quiz_attempts SET pass_index = ? WHERE session_id = ? AND card_id = ?",
+                                (index, session_id, card_id),
+                            )
 
     def list_modules(self) -> list[StoredModule]:
         with self._connection() as connection:
@@ -347,51 +374,72 @@ class ApiRepository:
         return dict(updated)
 
     def record_attempt(self, session_id: str, card_id: int, correct: bool, *, revealed: bool = False) -> bool:
-        """Record one cumulative miss per card/session and return whether it was newly recorded.
-
-        A resolved attempt (answered correctly or revealed) is frozen: a later submission for the
-        same card cannot downgrade its status, inflate wrong_count, or bump cards.times_missed.
-        Without this a double-click or retry race un-resolves a solved card, which then blocks
-        advance with card_not_resolved and permanently skews the cross-session times_missed count.
-        """
+        """Schedule once per pass; retain one lifetime miss per card/session."""
         with self._connection() as connection:
-            # Take the write lock BEFORE the read. submit_answer is a sync
-            # endpoint, so FastAPI runs it in the threadpool and two in-flight
-            # requests execute in parallel. On a deferred connection the SELECT
-            # holds no lock, so a double-submit had both callers see no row,
-            # both INSERT, and one raise IntegrityError on the composite
-            # primary key as an uncaught 500 -- or, on the update path, both
-            # compute first_miss and double-count cards.times_missed, which is
-            # cross-session and permanent. busy_timeout=5000 makes the loser
-            # wait rather than fail.
+            # Serialize the first-answer check, scheduling, and queue append.
             if not connection.in_transaction:
                 connection.execute("BEGIN IMMEDIATE")
+            session = connection.execute(
+                "SELECT current_index, card_order, completed FROM quiz_sessions WHERE id = ?",
+                (session_id,),
+            ).fetchone()
+            index = session[0] if session else 0
+            order = json.loads(session[1]) if session else []
+            if session and (session[2] or index >= len(order) or order[index] != card_id):
+                return False
             row = connection.execute(
-                "SELECT status, wrong_count, revealed FROM quiz_attempts WHERE session_id = ? AND card_id = ?",
+                "SELECT status, wrong_count, revealed, pass_index FROM quiz_attempts "
+                "WHERE session_id = ? AND card_id = ?",
                 (session_id, card_id),
             ).fetchone()
-            if row is not None and (row[0] == "correct" or row[2]):
+            first_in_pass = row is None or row[3] != index
+            if not first_in_pass and row[0] in {"correct", "revealed"}:
                 return False
             first_miss = not correct and (row is None or row[1] == 0)
+            status = "revealed" if revealed else "correct" if correct else "wrong"
             if row is None:
                 connection.execute(
-                    "INSERT INTO quiz_attempts (session_id, card_id, status, wrong_count, revealed) VALUES (?, ?, ?, ?, ?)",
-                    (session_id, card_id, "correct" if correct else "wrong", int(not correct), int(revealed)),
+                    "INSERT INTO quiz_attempts (session_id, card_id, status, wrong_count, revealed, pass_index) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (session_id, card_id, status, int(not correct), int(revealed), index),
                 )
             else:
                 connection.execute(
-                    "UPDATE quiz_attempts SET status = ?, wrong_count = wrong_count + ?, revealed = MAX(revealed, ?) WHERE session_id = ? AND card_id = ?",
-                    ("correct" if correct else "wrong", int(not correct), int(revealed), session_id, card_id),
+                    "UPDATE quiz_attempts SET status = ?, wrong_count = wrong_count + ?, "
+                    "revealed = MAX(revealed, ?), pass_index = ? WHERE session_id = ? AND card_id = ?",
+                    (status, int(not correct), int(revealed), index, session_id, card_id),
                 )
             if first_miss:
                 connection.execute("UPDATE cards SET times_missed = times_missed + 1 WHERE id = ?", (card_id,))
+            if first_in_pass:
+                self._schedule_card(connection, card_id, correct)
+                if not correct and session:
+                    order.append(card_id)
+                    connection.execute(
+                        "UPDATE quiz_sessions SET card_order = ? WHERE id = ?",
+                        (json.dumps(order), session_id),
+                    )
         return first_miss
+
+    @staticmethod
+    def _schedule_card(connection: sqlite3.Connection, card_id: int, correct: bool) -> None:
+        row = connection.execute("SELECT srs_box FROM cards WHERE id = ?", (card_id,)).fetchone()
+        if row is None:
+            return
+        box = min(row[0] + 1, 5) if correct else 1
+        due = study.today() + timedelta(days=study.BOX_INTERVALS[box])
+        connection.execute(
+            "UPDATE cards SET srs_box = ?, srs_due = ?, last_result = ? WHERE id = ?",
+            (box, due.isoformat(), "correct" if correct else "wrong", card_id),
+        )
 
     def attempt_for_current_card(self, session_id: str, card_id: int) -> dict[str, Any] | None:
         with self._connection() as connection:
             connection.row_factory = sqlite3.Row
             row = connection.execute(
-                "SELECT * FROM quiz_attempts WHERE session_id = ? AND card_id = ?", (session_id, card_id)
+                "SELECT a.* FROM quiz_attempts a LEFT JOIN quiz_sessions s ON s.id = a.session_id "
+                "WHERE a.session_id = ? AND a.card_id = ? AND a.pass_index = COALESCE(s.current_index, 0)",
+                (session_id, card_id),
             ).fetchone()
         return dict(row) if row else None
 

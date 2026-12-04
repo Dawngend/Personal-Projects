@@ -32,6 +32,7 @@ from grading import decode_card_options, grade_enumeration, grade_problem_answer
 from repositories import Card, CardRepository, Deck, DeckRepository
 
 from .persistence import ApiRepository, ChatMessageRow, StoredModule
+from . import study
 from .schemas import (
     ChatAction,
     ChatMessage,
@@ -40,6 +41,7 @@ from .schemas import (
     DeckDetail,
     DeckReference,
     DeckSummary,
+    DeckProgress,
     EnumerationCard,
     GenerationJob,
     GenerationRequest,
@@ -47,6 +49,7 @@ from .schemas import (
     ModuleItem,
     MemoryAid,
     ModuleRef,
+    MissedCard,
     MultipleChoiceCard,
     NoteContent,
     NoteDetail,
@@ -61,6 +64,8 @@ from .schemas import (
     QuizSession,
     RevealResult,
     SessionSummary,
+    TodayDeck,
+    TodayReview,
 )
 from .settings import Settings
 from .structured_logging import log_event
@@ -288,18 +293,23 @@ class DeckService:
         if search:
             needle = search.casefold()
             decks = [deck for deck in decks if needle in deck.name.casefold() or needle in deck.subject.casefold()]
-        counts = self.cards.summary_counts_by_deck()
-        return [self._summary(deck, counts.get(deck.id, {})) for deck in decks[:limit]]
+        counts, progress = self.cards.summary_counts_by_deck(study.today().isoformat())
+        return [self._summary(deck, counts.get(deck.id, {}), progress.get(deck.id, {})) for deck in decks[:limit]]
 
     def get(self, deck_id: int, include_cards: bool = False) -> DeckDetail:
         deck = self.decks.get(deck_id)
         if not deck:
             raise _not_found("Deck")
-        counts = self.cards.summary_counts_by_deck()
-        summary = self._summary(deck, counts.get(deck.id, {}))
+        counts, progress = self.cards.summary_counts_by_deck(study.today().isoformat(), deck_id)
+        summary = self._summary(deck, counts.get(deck.id, {}), progress.get(deck.id, {}))
         return DeckDetail(**summary.model_dump(), cards=[safe_card(card) for card in self.cards.list_for_deck(deck.id)] if include_cards else None)
 
-    def _summary(self, deck: Deck, counts: dict[str, tuple[int, int]]) -> DeckSummary:
+    def today(self) -> TodayReview:
+        date = study.today().isoformat()
+        decks = [TodayDeck(**row) for row in self.cards.due_decks(date)]
+        return TodayReview(date=date, due_count=sum(deck.due for deck in decks), decks=decks)
+
+    def _summary(self, deck: Deck, counts: dict[str, tuple[int, int]], progress: dict[str, int]) -> DeckSummary:
         question_types = {kind: counts.get(kind, (0, 0))[0] for kind in ("multiple_choice", "enumeration", "problem")}
         modules = [item.strip() for item in deck.modules_included.split(",") if item.strip()]
         module_refs = self._module_refs(deck)
@@ -307,6 +317,7 @@ class DeckService:
             id=deck.id, name=deck.name, subject=deck.subject, modules=modules, module_refs=module_refs,
             card_count=sum(count for count, _ in counts.values()), question_types=question_types,
             total_misses=sum(misses for _, misses in counts.values()),
+            progress=DeckProgress(**{key: progress.get(key, 0) for key in ("new", "learning", "mastered", "due")}),
         )
 
     def _module_refs(self, deck: Deck) -> list[ModuleRef] | None:
@@ -629,7 +640,10 @@ class QuizService:
             raise _not_found("Deck")
         cards = self.cards.list_for_deck(deck_id)
         if mode == "missed":
-            cards = [card for card in cards if card.times_missed > 0]
+            cards = [card for card in cards if card.last_result == "wrong"]
+        elif mode == "due":
+            today = study.today().isoformat()
+            cards = [card for card in cards if card.srs_box > 0 and card.srs_due is not None and card.srs_due <= today]
         random.SystemRandom().shuffle(cards)
         if not cards:
             raise HTTPException(status_code=422, detail={"code": "empty_session", "message": "No cards match this quiz mode"})
@@ -664,7 +678,7 @@ class QuizService:
             matched_tier = outcome.tier if outcome.matched else None
         self.repository.record_attempt(session_id, card_id, correct)
         attempt = self.repository.attempt_for_current_card(session_id, card_id)
-        complete = bool(attempt and (attempt["status"] == "correct" or attempt["revealed"]))
+        complete = bool(attempt and attempt["status"] in {"correct", "revealed"})
         if correct:
             feedback = "Correct."
         elif complete:
@@ -692,7 +706,7 @@ class QuizService:
         order = json.loads(session["card_order"])
         if session["current_index"] < len(order):
             attempt = self.repository.attempt_for_current_card(session_id, order[session["current_index"]])
-            if not attempt or (attempt["status"] != "correct" and not attempt["revealed"]):
+            if not attempt or attempt["status"] not in {"correct", "revealed"}:
                 raise HTTPException(status_code=409, detail={"code": "card_not_resolved", "message": "Answer correctly or reveal the solution before advancing"})
         self.repository.advance(session_id)
         return self._view(session_id)
@@ -700,10 +714,13 @@ class QuizService:
     def summary(self, session_id: str) -> SessionSummary:
         data = self.repository.summary(session_id)
         attempts = data["attempts"]
+        missed_ids = [item["card_id"] for item in attempts if item["wrong_count"] > 0]
+        missed_cards = [self.cards.get(card_id) for card_id in missed_ids]
         return SessionSummary(
             total_questions=len(json.loads(data["session"]["card_order"])), attempted=len(attempts),
             correct=sum(item["status"] == "correct" and not item["revealed"] for item in attempts),
-            missed_card_ids=[item["card_id"] for item in attempts if item["wrong_count"] > 0],
+            missed_card_ids=missed_ids,
+            missed_cards=[MissedCard(id=card.id, prompt=card.question) for card in missed_cards if card is not None],
             revealed_card_ids=[item["card_id"] for item in attempts if item["revealed"]],
             complete=bool(data["session"]["completed"]),
         )
@@ -733,4 +750,10 @@ class QuizService:
             card = self.cards.get(order[session["current_index"]])
             if card:
                 current = safe_card(card)
-        return QuizSession(id=session["id"], deck=DeckReference(id=deck.id, name=deck.name), total_questions=len(order), current_index=session["current_index"], card=current, complete=bool(session["completed"]))
+        seen = set(order[:session["current_index"] + 1])
+        requeued = sum(card_id in seen for card_id in order[session["current_index"] + 1:])
+        return QuizSession(
+            id=session["id"], deck=DeckReference(id=deck.id, name=deck.name),
+            total_questions=len(order), current_index=session["current_index"],
+            card=current, complete=bool(session["completed"]), requeued=requeued,
+        )

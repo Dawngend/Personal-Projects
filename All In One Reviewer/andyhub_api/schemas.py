@@ -52,6 +52,15 @@ class ModuleRef(ApiModel):
     filename: str
 
 
+class DeckProgress(ApiModel):
+    """Box counts: new 0, learning 1–3, mastered 4–5; due is a separate subset."""
+
+    new: int
+    learning: int
+    mastered: int
+    due: int
+
+
 class DeckSummary(ApiModel):
     id: int
     name: str
@@ -64,10 +73,26 @@ class DeckSummary(ApiModel):
     card_count: int
     question_types: dict[str, int]
     total_misses: int
+    progress: DeckProgress
 
 
 class DeckDetail(DeckSummary):
     cards: list[QuizCard] | None = None
+
+
+class TodayDeck(ApiModel):
+    deck_id: int
+    name: str
+    subject: str
+    due: int
+
+
+class TodayReview(ApiModel):
+    """Scheduled reviews for an ISO Manila date, ordered by descending due count."""
+
+    date: str
+    due_count: int
+    decks: list[TodayDeck]
 
 
 class ModuleItem(ApiModel):
@@ -211,7 +236,9 @@ class NoteDetail(NoteSummary):
 
 class QuizSessionRequest(ApiModel):
     deck_id: int
-    mode: Literal["all", "missed"] = "all"
+    mode: Literal["all", "missed", "due"] = Field(
+        default="all", description="Missed selects last-result wrong; due selects scheduled cards due today."
+    )
 
 
 class DeckReference(ApiModel):
@@ -226,6 +253,7 @@ class QuizSession(ApiModel):
     current_index: int
     card: QuizCard | None
     complete: bool
+    requeued: int = Field(description="Return passes still waiting in the queue, excluding the current card.")
 
 
 class MultipleChoiceAnswer(ApiModel):
@@ -288,6 +316,11 @@ class ChatRequest(ApiModel):
     action: ChatAction | None = None
 
 
+class MissedCard(ApiModel):
+    id: int
+    prompt: str
+
+
 class SessionSummary(ApiModel):
     total_questions: int
     attempted: int
@@ -295,3 +328,4 @@ class SessionSummary(ApiModel):
     missed_card_ids: list[int]
     revealed_card_ids: list[int]
     complete: bool
+    missed_cards: list[MissedCard]

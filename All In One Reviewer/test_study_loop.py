@@ -1,0 +1,449 @@
+"""Deterministic, temporary-database regressions for the study loop API."""
+
+from contextlib import closing
+from datetime import date, timedelta
+import sqlite3
+
+from fastapi.testclient import TestClient
+import pytest
+
+from andyhub_api import study
+from andyhub_api.main import create_app
+from andyhub_api.settings import Settings
+from repositories import CardRepository, DeckRepository, NewCard, initialize_schema
+
+
+TODAY = date(2026, 12, 4)
+
+
+@pytest.fixture
+def api(tmp_path, monkeypatch):
+    monkeypatch.setattr(study, "today", lambda: TODAY)
+    settings = Settings(
+        database_path=tmp_path / "reviewer.db",
+        uploads_directory=tmp_path / "uploads",
+        extraction_cache_directory=tmp_path / "cache",
+        initialize_course_memory=False,
+        start_generation_worker=False,
+    )
+    with TestClient(create_app(settings)) as client:
+        yield client, settings
+
+
+def make_deck(settings, name="Deck", count=1, card_type="multiple_choice", subject="Math"):
+    options = {
+        "multiple_choice": ["3", "4"],
+        "enumeration": ["closure", "identity"],
+        "problem": {"final_answer": "4", "solution_steps": ["Add two and two."]},
+    }[card_type]
+    answer = '["closure", "identity"]' if card_type == "enumeration" else "4"
+    deck = DeckRepository(settings.database_path).create_with_cards(
+        name, "module.pdf", subject,
+        [NewCard(card_type, f"{name} question {index + 1}", answer, options) for index in range(count)],
+    )
+    return deck, CardRepository(settings.database_path).list_for_deck(deck.id)
+
+
+def start(client, deck_id, mode="all"):
+    response = client.post("/api/v1/quiz-sessions", json={"deckId": deck_id, "mode": mode})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def answer(client, session, value="4"):
+    card = session["card"]
+    response = client.post(
+        f"/api/v1/quiz-sessions/{session['id']}/answers",
+        json={"cardId": card["id"], "answer": {"type": card["type"], "value": value}},
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def advance(client, session):
+    response = client.post(f"/api/v1/quiz-sessions/{session['id']}/advance")
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def set_state(settings, card_id, box, due, result, misses=0):
+    with closing(sqlite3.connect(settings.database_path)) as connection:
+        connection.execute(
+            "UPDATE cards SET srs_box = ?, srs_due = ?, last_result = ?, times_missed = ? WHERE id = ?",
+            (box, due, result, misses, card_id),
+        )
+        connection.commit()
+
+
+def state(settings, card_id):
+    with closing(sqlite3.connect(settings.database_path)) as connection:
+        return connection.execute(
+            "SELECT srs_box, srs_due, last_result FROM cards WHERE id = ?", (card_id,),
+        ).fetchone()
+
+
+def test_wrong_card_waits_behind_future_cards_and_first_try_return_schedules(api):
+    client, settings = api
+    deck, cards = make_deck(settings, count=3)
+    session = start(client, deck.id)
+    missed_id = session["card"]["id"]
+    missed_prompt = session["card"]["question"]
+    assert session["totalQuestions"] == 3
+    assert session["requeued"] == 0
+
+    assert answer(client, session, "3")["complete"] is False
+    waiting = client.get(f"/api/v1/quiz-sessions/{session['id']}").json()
+    assert waiting["card"]["id"] == missed_id
+    assert waiting["totalQuestions"] == 4
+    assert waiting["requeued"] == 1
+    assert state(settings, missed_id) == (1, "2026-12-05", "wrong")
+
+    # Further guesses in this occurrence neither enqueue nor schedule again.
+    assert answer(client, session, "3")["correct"] is False
+    assert answer(client, session)["complete"] is True
+    assert state(settings, missed_id) == (1, "2026-12-05", "wrong")
+    assert client.get(f"/api/v1/quiz-sessions/{session['id']}").json()["totalQuestions"] == 4
+
+    seen = []
+    for _ in range(2):
+        session = advance(client, session)
+        seen.append(session["card"]["id"])
+        assert session["requeued"] == 1
+        assert answer(client, session)["correct"] is True
+    assert set(seen) == {card.id for card in cards} - {missed_id}
+
+    session = advance(client, session)
+    assert session["card"]["id"] == missed_id
+    assert session["requeued"] == 0  # The current return is not waiting.
+    assert session["complete"] is False
+    assert answer(client, session)["correct"] is True
+    assert state(settings, missed_id) == (2, "2026-12-07", "correct")
+    session = advance(client, session)
+    assert session["complete"] is True
+    assert session["card"] is None
+    assert session["totalQuestions"] == 4
+    assert session["requeued"] == 0
+    summary = client.get(f"/api/v1/quiz-sessions/{session['id']}/summary").json()
+    assert summary["complete"] is True
+    assert summary["attempted"] == 3
+    assert summary["correct"] == 3
+    assert summary["missedCards"] == [{"id": missed_id, "prompt": missed_prompt}]
+    assert summary["missedCardIds"] == [missed_id]
+    assert summary["revealedCardIds"] == []
+
+
+def test_a_card_keeps_returning_after_each_missed_pass(api):
+    client, settings = api
+    deck, cards = make_deck(settings)
+    card_id = cards[0].id
+    session = start(client, deck.id)
+    for expected_total in (2, 3, 4):
+        assert answer(client, session, "3")["correct"] is False
+        waiting = client.get(f"/api/v1/quiz-sessions/{session['id']}").json()
+        assert waiting["totalQuestions"] == expected_total
+        assert waiting["requeued"] == 1
+        assert answer(client, session)["complete"] is True
+        assert state(settings, card_id) == (1, "2026-12-05", "wrong")
+        session = advance(client, session)
+        assert session["card"]["id"] == card_id
+        assert session["requeued"] == 0
+        assert session["complete"] is False
+    assert answer(client, session)["correct"] is True
+    assert state(settings, card_id) == (2, "2026-12-07", "correct")
+    session = advance(client, session)
+    assert session["complete"] is True
+    summary = client.get(f"/api/v1/quiz-sessions/{session['id']}/summary").json()
+    assert summary["attempted"] == 1
+    assert summary["correct"] == 1
+    assert summary["totalQuestions"] == 4
+    assert summary["missedCards"] == [{"id": card_id, "prompt": cards[0].question}]
+    assert summary["missedCardIds"] == [card_id]
+
+
+def test_queue_and_per_pass_resolution_survive_a_new_app(api):
+    client, settings = api
+    deck, cards = make_deck(settings, count=2)
+    session = start(client, deck.id)
+    missed_id = session["card"]["id"]
+    answer(client, session, "3")
+    answer(client, session)
+    expected = client.get(f"/api/v1/quiz-sessions/{session['id']}").json()
+
+    with TestClient(create_app(settings)) as reloaded:
+        response = reloaded.get(f"/api/v1/quiz-sessions/{session['id']}")
+        assert response.status_code == 200
+        assert response.json() == expected
+        session = advance(reloaded, expected)  # The resolved occurrence stayed resolved.
+        assert session["card"]["id"] != missed_id
+        assert answer(reloaded, session)["correct"] is True
+        session = advance(reloaded, session)
+        assert session["card"]["id"] == missed_id
+        unresolved = reloaded.post(f"/api/v1/quiz-sessions/{session['id']}/advance")
+        assert unresolved.status_code == 409
+        assert unresolved.json()["error"]["code"] == "card_not_resolved"
+
+    with TestClient(create_app(settings)) as reloaded:
+        restored = reloaded.get(f"/api/v1/quiz-sessions/{session['id']}").json()
+        assert restored == session
+        assert answer(reloaded, restored)["correct"] is True
+        assert state(settings, missed_id) == (2, "2026-12-07", "correct")
+        assert advance(reloaded, restored)["complete"] is True
+
+
+def test_new_cards_start_without_scheduling_or_answer_history(api):
+    client, settings = api
+    deck, cards = make_deck(settings, count=2)
+    for card in cards:
+        assert state(settings, card.id) == (0, None, None)
+    detail = client.get(f"/api/v1/decks/{deck.id}")
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["progress"] == {"new": 2, "learning": 0, "mastered": 0, "due": 0}
+
+
+@pytest.mark.parametrize("initial_box,expected_box,days", [(0, 1, 1), (1, 2, 3), (2, 3, 7), (3, 4, 14), (4, 5, 30), (5, 5, 30)])
+def test_first_try_correct_uses_capped_leitner_intervals(api, initial_box, expected_box, days):
+    client, settings = api
+    deck, cards = make_deck(settings)
+    set_state(settings, cards[0].id, initial_box, "2026-12-01", "wrong", misses=8)
+    session = start(client, deck.id)
+    assert answer(client, session)["correct"] is True
+    assert state(settings, cards[0].id) == (expected_box, (TODAY + timedelta(days=days)).isoformat(), "correct")
+    assert client.get(f"/api/v1/quiz-sessions/{session['id']}").json()["requeued"] == 0
+    assert advance(client, session)["complete"] is True
+
+
+@pytest.mark.parametrize("initial_box", [0, 3, 5])
+@pytest.mark.parametrize("card_type,correct_value", [("multiple_choice", "4"), ("enumeration", "closure, identity"), ("problem", "4")])
+def test_wrong_resets_box_and_in_card_correction_does_not_schedule(api, initial_box, card_type, correct_value):
+    client, settings = api
+    deck, cards = make_deck(settings, card_type=card_type)
+    set_state(settings, cards[0].id, initial_box, "2027-01-01", "correct")
+    session = start(client, deck.id)
+    assert answer(client, session, "incorrect")["correct"] is False
+    expected = (1, "2026-12-05", "wrong")
+    assert state(settings, cards[0].id) == expected
+    assert answer(client, session, "incorrect")["correct"] is False
+    assert answer(client, session, correct_value)["complete"] is True
+    assert state(settings, cards[0].id) == expected
+    session = advance(client, session)
+    assert answer(client, session, correct_value)["correct"] is True
+    assert state(settings, cards[0].id) == (2, "2026-12-07", "correct")
+
+
+def test_repeated_solved_answers_and_reveals_do_not_reschedule(api, monkeypatch):
+    client, settings = api
+    deck, cards = make_deck(settings, card_type="problem")
+    session = start(client, deck.id)
+    assert answer(client, session)["complete"] is True
+    expected = (1, "2026-12-05", "correct")
+    assert state(settings, cards[0].id) == expected
+    monkeypatch.setattr(study, "today", lambda: date(2026, 12, 5))
+    assert answer(client, session)["complete"] is True
+    assert answer(client, session, "99")["complete"] is True
+    response = client.post(f"/api/v1/quiz-sessions/{session['id']}/cards/{cards[0].id}/reveal-solution")
+    assert response.status_code == 200, response.text
+    assert state(settings, cards[0].id) == expected
+    assert client.get(f"/api/v1/quiz-sessions/{session['id']}").json()["totalQuestions"] == 1
+    assert advance(client, session)["complete"] is True
+    summary = client.get(f"/api/v1/quiz-sessions/{session['id']}/summary").json()
+    assert summary["missedCards"] == []
+    assert summary["missedCardIds"] == []
+    assert summary["revealedCardIds"] == []
+
+
+def test_reveal_resets_and_requeues_once_and_summary_retains_unique_prompts(api, monkeypatch):
+    client, settings = api
+    deck, cards = make_deck(settings, card_type="problem", count=2)
+    for card in cards:
+        set_state(settings, card.id, 5, "2027-01-01", "correct")
+    session = start(client, deck.id)
+    first_id = session["card"]["id"]
+    first_prompt = session["card"]["question"]
+    url = f"/api/v1/quiz-sessions/{session['id']}/cards/{first_id}/reveal-solution"
+    response = client.post(url)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"expectedAnswer": "4", "solutionSteps": ["Add two and two."]}
+    expected = (1, "2026-12-05", "wrong")
+    assert state(settings, first_id) == expected
+    monkeypatch.setattr(study, "today", lambda: date(2026, 12, 5))
+    assert client.post(url).status_code == 200
+    assert answer(client, session)["complete"] is True
+    assert state(settings, first_id) == expected
+    waiting = client.get(f"/api/v1/quiz-sessions/{session['id']}").json()
+    assert waiting["totalQuestions"] == 3
+    assert waiting["requeued"] == 1
+
+    monkeypatch.setattr(study, "today", lambda: TODAY)
+    session = advance(client, session)
+    second_id = session["card"]["id"]
+    second_prompt = session["card"]["question"]
+    answer(client, session, "99")
+    answer(client, session)
+    for expected_id in (first_id, second_id):
+        session = advance(client, session)
+        assert session["card"]["id"] == expected_id
+        assert answer(client, session)["correct"] is True
+    assert advance(client, session)["complete"] is True
+    summary = client.get(f"/api/v1/quiz-sessions/{session['id']}/summary").json()
+    assert summary["totalQuestions"] == 4
+    assert {item["id"]: item["prompt"] for item in summary["missedCards"]} == {first_id: first_prompt, second_id: second_prompt}
+    assert len(summary["missedCards"]) == 2
+    assert set(summary["missedCardIds"]) == {first_id, second_id}
+    assert len(summary["missedCardIds"]) == 2
+    assert summary["revealedCardIds"] == [first_id]
+
+
+def test_missed_mode_uses_latest_result_not_lifetime_misses(api):
+    client, settings = api
+    deck, cards = make_deck(settings, count=4)
+    set_state(settings, cards[0].id, 1, "2026-12-05", "wrong", misses=0)
+    set_state(settings, cards[1].id, 2, "2026-12-07", "correct", misses=12)
+    set_state(settings, cards[2].id, 0, None, None, misses=5)
+    set_state(settings, cards[3].id, 0, None, None)
+    session = start(client, deck.id, "missed")
+    assert session["totalQuestions"] == 1
+    assert session["card"]["id"] == cards[0].id
+    answer(client, session)
+    assert advance(client, session)["complete"] is True
+    empty = client.post("/api/v1/quiz-sessions", json={"deckId": deck.id, "mode": "missed"})
+    assert empty.status_code == 422
+    assert empty.json()["error"]["code"] == "empty_session"
+
+
+@pytest.mark.parametrize("clear_in_return_pass", [False, True])
+def test_missed_selection_clears_only_after_a_first_try_correct(api, clear_in_return_pass):
+    client, settings = api
+    deck, cards = make_deck(settings)
+    session = start(client, deck.id)
+    answer(client, session, "3")
+    answer(client, session)
+    missed = start(client, deck.id, "missed")
+    assert missed["card"]["id"] == cards[0].id
+    assert missed["totalQuestions"] == 1
+    if clear_in_return_pass:
+        session = advance(client, session)
+    else:
+        session = missed
+    answer(client, session)
+    assert state(settings, cards[0].id)[2] == "correct"
+    assert CardRepository(settings.database_path).get(cards[0].id).times_missed > 0
+    empty = client.post("/api/v1/quiz-sessions", json={"deckId": deck.id, "mode": "missed"})
+    assert empty.status_code == 422
+    assert empty.json()["error"]["code"] == "empty_session"
+
+
+def test_due_mode_only_includes_started_cards_due_on_or_before_today(api):
+    client, settings = api
+    deck, cards = make_deck(settings, count=7)
+    schedules = [(1, "2026-12-03"), (5, "2026-12-04"), (2, "2026-12-05"), (3, None), (0, None), (0, "2026-12-03"), (4, "2027-01-01")]
+    for card, (box, due) in zip(cards, schedules):
+        set_state(settings, card.id, box, due, "correct" if box else None)
+    session = start(client, deck.id, "due")
+    assert session["totalQuestions"] == 2
+    seen = set()
+    for _ in range(2):
+        seen.add(session["card"]["id"])
+        answer(client, session)
+        session = advance(client, session)
+    assert seen == {cards[0].id, cards[1].id}
+    assert session["complete"] is True
+    empty = client.post("/api/v1/quiz-sessions", json={"deckId": deck.id, "mode": "due"})
+    assert empty.status_code == 422
+    assert empty.json()["error"]["code"] == "empty_session"
+
+
+def test_today_is_read_only_and_lists_only_due_decks_in_descending_count(api):
+    client, settings = api
+    smaller, small_cards = make_deck(settings, name="One due", subject="Science")
+    larger, large_cards = make_deck(settings, name="Three due", count=4)
+    future, future_cards = make_deck(settings, name="Not yet")
+    DeckRepository(settings.database_path).create("Empty", "", "History")
+    set_state(settings, small_cards[0].id, 5, "2026-12-04", "correct")
+    for card in large_cards[:3]:
+        set_state(settings, card.id, 1, "2026-12-01", "wrong")
+    set_state(settings, large_cards[3].id, 0, "2026-12-01", None)
+    set_state(settings, future_cards[0].id, 3, "2026-12-05", "correct")
+    with closing(sqlite3.connect(settings.database_path)) as connection:
+        before = list(connection.iterdump())
+    expected = {
+        "date": "2026-12-04", "dueCount": 4,
+        "decks": [
+            {"deckId": larger.id, "name": "Three due", "subject": "Math", "due": 3},
+            {"deckId": smaller.id, "name": "One due", "subject": "Science", "due": 1},
+        ],
+    }
+    for _ in range(2):
+        response = client.get("/api/v1/review/today")
+        assert response.status_code == 200, response.text
+        assert response.json() == expected
+    with closing(sqlite3.connect(settings.database_path)) as connection:
+        assert list(connection.iterdump()) == before
+
+
+def test_today_with_no_due_cards_returns_an_empty_list(api):
+    client, settings = api
+    make_deck(settings)
+    response = client.get("/api/v1/review/today")
+    assert response.status_code == 200, response.text
+    assert response.json() == {"date": "2026-12-04", "dueCount": 0, "decks": []}
+
+
+def test_list_and_detail_progress_partition_all_boxes_independently_of_due(api):
+    client, settings = api
+    deck, cards = make_deck(settings, count=10)
+    empty = DeckRepository(settings.database_path).create("Empty", "", "History")
+    schedules = [
+        (0, None), (0, "2026-12-01"),
+        (1, "2026-12-04"), (2, None), (3, "2026-12-05"),
+        (4, "2026-12-03"), (5, None), (5, "2026-12-05"),
+        (1, None), (4, None),
+    ]
+    for card, (box, due) in zip(cards, schedules):
+        set_state(settings, card.id, box, due, "correct" if box else None)
+    response = client.get("/api/v1/decks")
+    assert response.status_code == 200, response.text
+    listing = {item["id"]: item for item in response.json()}
+    for deck_id, expected in [(deck.id, {"new": 2, "learning": 4, "mastered": 4, "due": 2}), (empty.id, {"new": 0, "learning": 0, "mastered": 0, "due": 0})]:
+        assert listing[deck_id]["progress"] == expected
+        assert sum(expected[key] for key in ("new", "learning", "mastered")) == listing[deck_id]["cardCount"]
+        for suffix in ("", "?include=cards"):
+            detail = client.get(f"/api/v1/decks/{deck_id}{suffix}")
+            assert detail.status_code == 200, detail.text
+            assert detail.json()["progress"] == expected
+            assert detail.json()["cardCount"] == listing[deck_id]["cardCount"]
+
+
+def test_schema_initialization_is_idempotent_and_does_not_invent_legacy_history(tmp_path):
+    database_path = tmp_path / "legacy.db"
+    with closing(sqlite3.connect(database_path)) as connection:
+        connection.executescript(
+            """
+            CREATE TABLE decks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+                modules_included TEXT NOT NULL, subject TEXT NOT NULL
+            );
+            CREATE TABLE cards (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, deck_id INTEGER, type TEXT NOT NULL,
+                question TEXT NOT NULL, correct_answer TEXT NOT NULL, options TEXT,
+                times_missed INTEGER DEFAULT 0,
+                FOREIGN KEY (deck_id) REFERENCES decks(id) ON DELETE CASCADE
+            );
+            INSERT INTO decks VALUES (17, 'Legacy deck', 'old.pdf', 'Algebra');
+            INSERT INTO cards VALUES (23, 17, 'multiple_choice', 'Original question', '4', '["3", "4"]', 7);
+            """
+        )
+        initialize_schema(connection)
+        initialize_schema(connection)
+        connection.commit()
+        assert connection.execute(
+            "SELECT id, name, modules_included, subject, module_ids FROM decks"
+        ).fetchall() == [(17, "Legacy deck", "old.pdf", "Algebra", None)]
+        assert connection.execute(
+            "SELECT id, deck_id, type, question, correct_answer, options, times_missed, srs_box, srs_due, last_result FROM cards"
+        ).fetchall() == [(23, 17, "multiple_choice", "Original question", "4", '["3", "4"]', 7, 0, None, None)]
+        connection.execute(
+            "INSERT INTO cards (deck_id, type, question, correct_answer) VALUES (17, 'problem', 'New question', '9')"
+        )
+        assert connection.execute(
+            "SELECT srs_box, srs_due, last_result FROM cards WHERE question = 'New question'"
+        ).fetchone() == (0, None, None)

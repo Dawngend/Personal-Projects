@@ -31,6 +31,9 @@ class Card:
     correct_answer: str
     options: str | None
     times_missed: int
+    srs_box: int = 0
+    srs_due: str | None = None
+    last_result: str | None = None
 
 
 @dataclass(frozen=True)
@@ -42,7 +45,7 @@ class NewCard:
 
 
 def initialize_schema(connection: sqlite3.Connection) -> None:
-    """Create the unchanged legacy schema on an existing or new SQLite file."""
+    """Create the legacy schema and apply additive, repeat-safe study migrations."""
 
     connection.execute(
         """
@@ -88,6 +91,19 @@ def initialize_schema(connection: sqlite3.Connection) -> None:
         except sqlite3.OperationalError as error:
             if "duplicate column name" not in str(error):
                 raise
+
+    card_columns = {row[1] for row in connection.execute("PRAGMA table_info(cards)")}
+    for name, declaration in (
+        ("srs_box", "INTEGER NOT NULL DEFAULT 0"),
+        ("srs_due", "TEXT NULL"),
+        ("last_result", "TEXT NULL"),
+    ):
+        if name not in card_columns:
+            try:
+                connection.execute(f"ALTER TABLE cards ADD COLUMN {name} {declaration}")
+            except sqlite3.OperationalError as error:
+                if "duplicate column name" not in str(error):
+                    raise
 
 
 @contextmanager
@@ -192,28 +208,61 @@ class CardRepository:
     def list_for_deck(self, deck_id: int) -> list[Card]:
         with self._connection() as connection:
             rows = connection.execute(
-                "SELECT id, deck_id, type, question, correct_answer, options, times_missed "
+                "SELECT id, deck_id, type, question, correct_answer, options, times_missed, "
+                "srs_box, srs_due, last_result "
                 "FROM cards WHERE deck_id = ?",
                 (deck_id,),
             ).fetchall()
         return [Card(*row) for row in rows]
 
-    def summary_counts_by_deck(self) -> dict[int, dict[str, tuple[int, int]]]:
-        """Return (card count, total misses) by deck and type, including unknown types."""
+    def summary_counts_by_deck(
+        self, today: str, deck_id: int | None = None
+    ) -> tuple[dict[int, dict[str, tuple[int, int]]], dict[int, dict[str, int]]]:
+        """Aggregate legacy type counts and study progress in one card-table scan."""
+        where = "" if deck_id is None else " WHERE deck_id = ?"
+        parameters = (today,) if deck_id is None else (today, deck_id)
         with self._connection() as connection:
             rows = connection.execute(
-                "SELECT deck_id, type, COUNT(*), SUM(times_missed) "
-                "FROM cards GROUP BY deck_id, type"
+                "SELECT deck_id, type, COUNT(*), SUM(times_missed), "
+                "SUM(CASE WHEN srs_box = 0 THEN 1 ELSE 0 END), "
+                "SUM(CASE WHEN srs_box BETWEEN 1 AND 3 THEN 1 ELSE 0 END), "
+                "SUM(CASE WHEN srs_box BETWEEN 4 AND 5 THEN 1 ELSE 0 END), "
+                "SUM(CASE WHEN srs_box > 0 AND srs_due <= ? THEN 1 ELSE 0 END) "
+                "FROM cards" + where + " GROUP BY deck_id, type",
+                parameters,
             ).fetchall()
         counts: dict[int, dict[str, tuple[int, int]]] = {}
-        for deck_id, card_type, card_count, total_misses in rows:
-            counts.setdefault(deck_id, {})[card_type] = (card_count, total_misses)
-        return counts
+        progress: dict[int, dict[str, int]] = {}
+        for deck_id, card_type, count, misses, new, learning, mastered, due in rows:
+            counts.setdefault(deck_id, {})[card_type] = (count, misses)
+            deck_progress = progress.setdefault(
+                deck_id, {"new": 0, "learning": 0, "mastered": 0, "due": 0}
+            )
+            for key, value in (("new", new), ("learning", learning), ("mastered", mastered), ("due", due)):
+                deck_progress[key] += value
+        return counts, progress
+
+    def due_decks(self, today: str) -> list[dict]:
+        """Return scheduled decks, most due first, with deck id breaking ties."""
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT decks.id, decks.name, decks.subject, COUNT(*) AS due "
+                "FROM decks JOIN cards ON cards.deck_id = decks.id "
+                "WHERE cards.srs_box > 0 AND cards.srs_due <= ? "
+                "GROUP BY decks.id, decks.name, decks.subject "
+                "ORDER BY due DESC, decks.id",
+                (today,),
+            ).fetchall()
+        return [
+            dict(zip(("deck_id", "name", "subject", "due"), row))
+            for row in rows
+        ]
 
     def get(self, card_id: int) -> Card | None:
         with self._connection() as connection:
             row = connection.execute(
-                "SELECT id, deck_id, type, question, correct_answer, options, times_missed "
+                "SELECT id, deck_id, type, question, correct_answer, options, times_missed, "
+                "srs_box, srs_due, last_result "
                 "FROM cards WHERE id = ?",
                 (card_id,),
             ).fetchone()

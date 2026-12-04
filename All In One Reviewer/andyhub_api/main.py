@@ -39,6 +39,7 @@ from .schemas import (
     RevealResult,
     SessionSummary,
     SubmitAnswer,
+    TodayReview,
 )
 from .services import ALLOWED_UPLOADS, ChatService, DeckService, GenerationService, ModuleService, NoteService, QuizService
 from .settings import Settings
@@ -153,6 +154,10 @@ def create_app(
     @app.get("/api/v1/capabilities")
     def capabilities() -> dict[str, object]:
         return {"file_types": list(ALLOWED_UPLOADS.values()), "max_upload_bytes": settings.max_upload_bytes, "question_styles": ["multiple_choice", "enumeration", "problem", "mixed"], "note_depths": ["summary", "standard", "deep"], "features": {"sse_generation_progress": True, "generated_notes": True, "durable_quiz_sessions": True}}
+
+    @app.get("/api/v1/review/today", response_model=TodayReview)
+    def today_review() -> TodayReview:
+        return deck_service.today()
 
     @app.get("/api/v1/modules", response_model=ModuleList)
     def list_modules() -> ModuleList:
