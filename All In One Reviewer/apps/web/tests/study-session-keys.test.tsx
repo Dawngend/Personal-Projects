@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   getSession: vi.fn(),
   submitAnswer: vi.fn(),
   advanceSession: vi.fn(),
+  getSessionSummary: vi.fn(),
+  startSession: vi.fn(),
 }));
 vi.mock("@/lib/api", () => ({ api: mocks }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => {} }) }));
@@ -105,6 +107,32 @@ describe("study session keyboard", () => {
     await press("2");
     await press("Enter");
     await press("Enter");
+    expect(mocks.advanceSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves Enter alone on the summary once the session is complete", async () => {
+    mocks.advanceSession.mockResolvedValue({ ...session, complete: true, card: null });
+    mocks.getSessionSummary.mockResolvedValue({
+      correct: 1,
+      attempted: 1,
+      totalQuestions: 1,
+      missedCardIds: [],
+      revealedCardIds: [],
+      complete: true,
+    });
+    await mount();
+    await press("2");
+    await press("Enter");
+    await vi.waitFor(async () => {
+      await act(async () => sleep(0));
+      expect(container.textContent).toContain("Trace recorded.");
+    });
+    const link = container.querySelector("a[href='/decks/1']") as HTMLElement;
+    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    await act(async () => {
+      link.dispatchEvent(enter);
+    });
+    expect(enter.defaultPrevented).toBe(false);
     expect(mocks.advanceSession).toHaveBeenCalledTimes(1);
   });
 });

@@ -503,7 +503,8 @@ export function StudySession({ sessionId }: { sessionId: string }) {
     mutationFn: () => api.advanceSession(sessionId),
     onSuccess: (next) => queryClient.setQueryData(["session", sessionId], next),
   });
-  const resolved = Boolean(grade?.complete || reveal);
+  // No card (finished session) means nothing is resolved, so Enter is left alone on the summary.
+  const resolved = Boolean(card && (grade?.complete || reveal));
   useEffect(() => {
     if (!resolved || advance.isPending) return;
     const onKeyDown = (event: KeyboardEvent) => {
