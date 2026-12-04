@@ -64,7 +64,10 @@ export function NotesLibrary() {
                 <Link href={`/notes/${note.id}`}>Open notes →</Link>
                 <button
                   type="button"
-                  onClick={() => remove.mutate(note.id)}
+                  onClick={() => {
+                    if (window.confirm(`Delete "${note.title}"? This cannot be undone.`))
+                      remove.mutate(note.id);
+                  }}
                   disabled={remove.isPending}
                   aria-label={`Delete ${note.title}`}
                 >

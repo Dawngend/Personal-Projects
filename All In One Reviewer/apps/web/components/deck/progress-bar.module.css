@@ -1,0 +1,29 @@
+.progress {
+  margin: 14px 0 0;
+}
+.progress ul {
+  display: flex;
+  height: 6px;
+  margin: 0 0 7px;
+  padding: 0;
+  list-style: none;
+  background: var(--mist-deep);
+}
+.progress li {
+  flex-basis: 0;
+}
+.new {
+  background: var(--mist-line);
+}
+.learning {
+  background: var(--signal-amber);
+}
+.mastered {
+  background: var(--vector-teal);
+}
+.progress figcaption {
+  color: #5e5765;
+  font-family: var(--font-mono);
+  font-size: 0.61rem;
+  text-transform: uppercase;
+}

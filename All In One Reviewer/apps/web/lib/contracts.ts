@@ -21,6 +21,14 @@ export const ModuleRefSchema = z.object({
 });
 export type ModuleRef = z.infer<typeof ModuleRefSchema>;
 
+export const DeckProgressSchema = z.object({
+  new: z.number().int(),
+  learning: z.number().int(),
+  mastered: z.number().int(),
+  due: z.number().int(),
+});
+export type DeckProgress = z.infer<typeof DeckProgressSchema>;
+
 export const DeckSchema = z.object({
   id: z.number().int(),
   name: z.string(),
@@ -32,6 +40,8 @@ export const DeckSchema = z.object({
   cardCount: z.number().int(),
   questionTypes: z.record(z.string(), z.number().int()),
   totalMisses: z.number().int(),
+  // Absent when talking to an API older than the Leitner-box release.
+  progress: DeckProgressSchema.optional(),
 });
 export type DeckSummary = z.infer<typeof DeckSchema>;
 
@@ -180,6 +190,8 @@ export const DeckDetailSchema = DeckSchema.extend({
 });
 export type DeckDetail = z.infer<typeof DeckDetailSchema>;
 
+export type SessionMode = "all" | "missed" | "due";
+
 export const QuizSessionSchema = z
   .object({
     id: z.string().startsWith("quiz_"),
@@ -188,6 +200,8 @@ export const QuizSessionSchema = z
     currentIndex: z.number().int().nonnegative(),
     card: QuizCardSchema.nullable(),
     complete: z.boolean(),
+    // Cards waiting to come back after a first-try miss. Absent on older APIs.
+    requeued: z.number().int().nonnegative().optional(),
   })
   .strict();
 export type QuizSession = z.infer<typeof QuizSessionSchema>;
@@ -226,10 +240,26 @@ export const SessionSummarySchema = z
     correct: z.number().int().nonnegative(),
     missedCardIds: z.array(z.number().int()),
     revealedCardIds: z.array(z.number().int()),
+    // Absent on older APIs, which only send the ids above.
+    missedCards: z.array(z.object({ id: z.number().int(), prompt: z.string() })).optional(),
     complete: z.boolean(),
   })
   .strict();
 export type SessionSummary = z.infer<typeof SessionSummarySchema>;
+
+export const TodaySchema = z.object({
+  date: z.string(),
+  dueCount: z.number().int(),
+  decks: z.array(
+    z.object({
+      deckId: z.number().int(),
+      name: z.string(),
+      subject: z.string(),
+      due: z.number().int(),
+    }),
+  ),
+});
+export type Today = z.infer<typeof TodaySchema>;
 
 export const ChatActionSchema = z.enum(["explain", "summarize", "fill_gaps"]);
 export type ChatAction = z.infer<typeof ChatActionSchema>;

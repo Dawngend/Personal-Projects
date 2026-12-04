@@ -1,0 +1,68 @@
+.today {
+  border: 1px solid var(--mist-line);
+  background: linear-gradient(122deg, var(--mist-paper), var(--orchid-wash));
+  padding: 32px;
+}
+.today h2 {
+  margin: 9px 0 16px;
+  font-family: var(--font-display);
+  font-size: 1.6rem;
+  letter-spacing: -0.04em;
+}
+.state,
+.error {
+  max-width: 510px;
+  margin: 0;
+}
+.state {
+  color: #585461;
+}
+.error {
+  color: var(--error-carmine);
+}
+.decks {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.decks li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  border-top: 1px solid var(--mist-line);
+  padding-top: 8px;
+}
+.decks strong,
+.decks small {
+  display: block;
+}
+.decks small {
+  color: #585461;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  text-transform: uppercase;
+}
+.decks button {
+  flex: none;
+  border: 0;
+  background: var(--graphite);
+  color: var(--mist-paper);
+  padding: 10px 18px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.decks button:hover:not(:disabled) {
+  background: var(--orchid-ink);
+}
+.decks button:disabled {
+  opacity: 0.6;
+}
+@media (max-width: 640px) {
+  .today {
+    padding: 24px;
+  }
+}

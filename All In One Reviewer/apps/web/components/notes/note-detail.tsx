@@ -89,7 +89,9 @@ export function NoteDetailView({ noteId }: { noteId: number }) {
           <button
             type="button"
             className={styles.delete}
-            onClick={() => remove.mutate()}
+            onClick={() => {
+              if (window.confirm(`Delete "${data.title}"? This cannot be undone.`)) remove.mutate();
+            }}
             disabled={remove.isPending}
           >
             Delete

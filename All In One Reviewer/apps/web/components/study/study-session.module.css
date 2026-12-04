@@ -28,6 +28,23 @@
 .wordmark span {
   color: var(--orchid-ink);
 }
+.progressBar {
+  height: 4px;
+  margin-top: 18px;
+  background: var(--mist-deep);
+}
+.progressBar > div {
+  height: 100%;
+  background: var(--vector-teal);
+  transition: width 0.2s ease;
+}
+.comingBack {
+  margin: 10px 0 0;
+  color: #625d69;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  text-transform: uppercase;
+}
 .studyGrid {
   display: grid;
   grid-template-columns: 250px minmax(0, 1fr);
@@ -162,6 +179,22 @@
 .choiceMissed > span {
   border-color: var(--error-carmine);
   color: var(--error-carmine);
+}
+.choiceLocked {
+  cursor: default;
+  opacity: 0.6;
+}
+.choiceCorrect {
+  border-color: var(--vector-teal);
+  background: var(--teal-wash);
+  opacity: 1;
+}
+.choiceCorrect > span {
+  border-color: var(--vector-teal);
+  color: var(--vector-teal);
+}
+.choice.choiceCorrect b {
+  color: var(--vector-teal);
 }
 .choice b {
   color: var(--error-carmine);
@@ -370,6 +403,12 @@
 .idList {
   font-family: var(--font-mono);
   font-size: 0.72rem !important;
+}
+.missedList {
+  display: grid;
+  gap: 10px;
+  margin: 24px 0 0;
+  padding-left: 22px;
 }
 .summaryActions {
   display: flex;

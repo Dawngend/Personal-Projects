@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DeckDetailSchema,
+  DeckSchema,
   GenerationJobSchema,
   GradeResultSchema,
   NoteDetailSchema,
@@ -9,6 +10,7 @@ import {
   QuizSessionSchema,
   RevealResultSchema,
   SessionSummarySchema,
+  TodaySchema,
 } from "../lib/contracts";
 
 describe("Phase 2 API client contract", () => {
@@ -214,5 +216,57 @@ describe("Phase 2 API client contract", () => {
         complete: true,
       }).complete,
     ).toBe(true);
+  });
+
+  it("parses the Leitner fields when present and still accepts older payloads", () => {
+    const deck = {
+      id: 2,
+      name: "Algebra",
+      subject: "Math",
+      modules: [],
+      cardCount: 4,
+      questionTypes: {},
+      totalMisses: 0,
+    };
+    const progress = { new: 1, learning: 2, mastered: 1, due: 2 };
+    expect(DeckSchema.parse({ ...deck, progress }).progress).toEqual(progress);
+    expect(DeckSchema.parse(deck).progress).toBeUndefined();
+    expect(DeckSchema.safeParse({ ...deck, progress: { new: 1 } }).success).toBe(false);
+
+    const session = {
+      id: "quiz_abc",
+      deck: { id: 2, name: "Algebra" },
+      totalQuestions: 5,
+      currentIndex: 1,
+      card: null,
+      complete: false,
+    };
+    expect(QuizSessionSchema.parse({ ...session, requeued: 2 }).requeued).toBe(2);
+    expect(QuizSessionSchema.parse(session).requeued).toBeUndefined();
+
+    const summary = {
+      totalQuestions: 3,
+      attempted: 3,
+      correct: 2,
+      missedCardIds: [7],
+      revealedCardIds: [],
+      complete: true,
+    };
+    const missedCards = [{ id: 7, prompt: "What is a basis?" }];
+    expect(SessionSummarySchema.parse({ ...summary, missedCards }).missedCards).toEqual(
+      missedCards,
+    );
+    expect(SessionSummarySchema.parse(summary).missedCards).toBeUndefined();
+  });
+
+  it("parses the today payload", () => {
+    const today = {
+      date: "2026-12-04",
+      dueCount: 3,
+      decks: [{ deckId: 2, name: "Algebra", subject: "Math", due: 3 }],
+    };
+    expect(TodaySchema.parse(today)).toEqual(today);
+    expect(TodaySchema.parse({ date: "2026-12-04", dueCount: 0, decks: [] }).decks).toEqual([]);
+    expect(TodaySchema.safeParse({ ...today, dueCount: "3" }).success).toBe(false);
   });
 });
