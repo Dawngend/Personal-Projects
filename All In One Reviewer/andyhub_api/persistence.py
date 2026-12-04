@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timedelta
 import json
 from pathlib import Path
 import sqlite3
@@ -10,6 +11,8 @@ from typing import Any
 from uuid import uuid4
 
 from repositories import open_connection
+
+from . import study
 
 
 @dataclass(frozen=True)
@@ -33,7 +36,7 @@ class StoredModule:
 
 
 class ApiRepository:
-    """Keeps Phase 2 tables beside the unchanged legacy deck/card schema."""
+    """Store API data and resumable study sessions beside the deck/card schema."""
 
     def __init__(self, database_path: str | Path) -> None:
         self.database_path = Path(database_path)
@@ -112,6 +115,19 @@ class ApiRepository:
                 try:
                     connection.execute(
                         "ALTER TABLE generation_jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0"
+                    )
+                except sqlite3.OperationalError as error:
+                    if "duplicate column name" not in str(error):
+                        raise
+            # Persist the last attempted queue position to distinguish in-card
+            # retries from returns after restart; NULL preserves legacy history.
+            attempt_columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(quiz_attempts)")
+            }
+            if "pass_index" not in attempt_columns:
+                try:
+                    connection.execute(
+                        "ALTER TABLE quiz_attempts ADD COLUMN pass_index INTEGER"
                     )
                 except sqlite3.OperationalError as error:
                     if "duplicate column name" not in str(error):
@@ -357,51 +373,84 @@ class ApiRepository:
         return dict(updated)
 
     def record_attempt(self, session_id: str, card_id: int, correct: bool, *, revealed: bool = False) -> bool:
-        """Record one cumulative miss per card/session and return whether it was newly recorded.
-
-        A resolved attempt (answered correctly or revealed) is frozen: a later submission for the
-        same card cannot downgrade its status, inflate wrong_count, or bump cards.times_missed.
-        Without this a double-click or retry race un-resolves a solved card, which then blocks
-        advance with card_not_resolved and permanently skews the cross-session times_missed count.
-        """
+        """Schedule once per pass; retain one lifetime miss per card/session."""
         with self._connection() as connection:
-            # Take the write lock BEFORE the read. submit_answer is a sync
-            # endpoint, so FastAPI runs it in the threadpool and two in-flight
-            # requests execute in parallel. On a deferred connection the SELECT
-            # holds no lock, so a double-submit had both callers see no row,
-            # both INSERT, and one raise IntegrityError on the composite
-            # primary key as an uncaught 500 -- or, on the update path, both
-            # compute first_miss and double-count cards.times_missed, which is
-            # cross-session and permanent. busy_timeout=5000 makes the loser
-            # wait rather than fail.
+            # Lock before reading: concurrent first submits must not double-insert,
+            # count two misses, schedule twice, or append two return passes.
             if not connection.in_transaction:
                 connection.execute("BEGIN IMMEDIATE")
+            session = connection.execute(
+                "SELECT current_index, card_order, completed FROM quiz_sessions WHERE id = ?",
+                (session_id,),
+            ).fetchone()
+            index = session[0] if session else 0
+            order = json.loads(session[1]) if session else []
+            if session and (session[2] or index >= len(order) or order[index] != card_id):
+                return False
             row = connection.execute(
-                "SELECT status, wrong_count, revealed FROM quiz_attempts WHERE session_id = ? AND card_id = ?",
+                "SELECT status, wrong_count, revealed, pass_index FROM quiz_attempts "
+                "WHERE session_id = ? AND card_id = ?",
                 (session_id, card_id),
             ).fetchone()
-            if row is not None and (row[0] == "correct" or row[2]):
+            # NULL denotes a pre-upgrade attempt in its original, unique pass.
+            first_in_pass = row is None or (row[3] is not None and row[3] != index)
+            # A late double-submit cannot undo a correct answer or reveal.
+            if not first_in_pass and (row[0] == "correct" or (row[3] is None and row[2])):
                 return False
             first_miss = not correct and (row is None or row[1] == 0)
-            if row is None:
-                connection.execute(
-                    "INSERT INTO quiz_attempts (session_id, card_id, status, wrong_count, revealed) VALUES (?, ?, ?, ?, ?)",
-                    (session_id, card_id, "correct" if correct else "wrong", int(not correct), int(revealed)),
-                )
-            else:
-                connection.execute(
-                    "UPDATE quiz_attempts SET status = ?, wrong_count = wrong_count + ?, revealed = MAX(revealed, ?) WHERE session_id = ? AND card_id = ?",
-                    ("correct" if correct else "wrong", int(not correct), int(revealed), session_id, card_id),
-                )
+            self._save_attempt(connection, session_id, card_id, correct, revealed, index)
             if first_miss:
                 connection.execute("UPDATE cards SET times_missed = times_missed + 1 WHERE id = ?", (card_id,))
+            if first_in_pass:
+                self._schedule_card(connection, card_id, correct)
+                if not correct and session:
+                    self._requeue_card(connection, session_id, card_id, order)
         return first_miss
+
+    @staticmethod
+    def _save_attempt(
+        connection: sqlite3.Connection, session_id: str, card_id: int,
+        correct: bool, revealed: bool, index: int,
+    ) -> None:
+        connection.execute(
+            "INSERT INTO quiz_attempts (session_id, card_id, status, wrong_count, revealed, pass_index) "
+            "VALUES (?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT (session_id, card_id) DO UPDATE SET "
+            "status = excluded.status, wrong_count = quiz_attempts.wrong_count + excluded.wrong_count, "
+            "revealed = MAX(quiz_attempts.revealed, excluded.revealed), pass_index = excluded.pass_index",
+            (session_id, card_id, "correct" if correct or revealed else "wrong", int(not correct), int(revealed), index),
+        )
+
+    @staticmethod
+    def _requeue_card(
+        connection: sqlite3.Connection, session_id: str, card_id: int, order: list[int],
+    ) -> None:
+        order.append(card_id)
+        connection.execute(
+            "UPDATE quiz_sessions SET card_order = ? WHERE id = ?",
+            (json.dumps(order), session_id),
+        )
+
+    @staticmethod
+    def _schedule_card(connection: sqlite3.Connection, card_id: int, correct: bool) -> None:
+        row = connection.execute("SELECT srs_box FROM cards WHERE id = ?", (card_id,)).fetchone()
+        if row is None:
+            return
+        box = min(row[0] + 1, 5) if correct else 1
+        due = study.today() + timedelta(days=study.BOX_INTERVALS[box])
+        connection.execute(
+            "UPDATE cards SET srs_box = ?, srs_due = ?, last_result = ? WHERE id = ?",
+            (box, due.isoformat(), "correct" if correct else "wrong", card_id),
+        )
 
     def attempt_for_current_card(self, session_id: str, card_id: int) -> dict[str, Any] | None:
         with self._connection() as connection:
             connection.row_factory = sqlite3.Row
             row = connection.execute(
-                "SELECT * FROM quiz_attempts WHERE session_id = ? AND card_id = ?", (session_id, card_id)
+                "SELECT a.* FROM quiz_attempts a LEFT JOIN quiz_sessions s ON s.id = a.session_id "
+                "WHERE a.session_id = ? AND a.card_id = ? "
+                "AND (a.pass_index IS NULL OR a.pass_index = COALESCE(s.current_index, 0))",
+                (session_id, card_id),
             ).fetchone()
         return dict(row) if row else None
 
@@ -431,5 +480,9 @@ class ApiRepository:
         with self._connection() as connection:
             connection.row_factory = sqlite3.Row
             session = connection.execute("SELECT * FROM quiz_sessions WHERE id = ?", (session_id,)).fetchone()
-            attempts = connection.execute("SELECT * FROM quiz_attempts WHERE session_id = ?", (session_id,)).fetchall()
+            attempts = connection.execute(
+                "SELECT a.*, c.question AS prompt FROM quiz_attempts a "
+                "LEFT JOIN cards c ON c.id = a.card_id WHERE a.session_id = ?",
+                (session_id,),
+            ).fetchall()
         return {"session": dict(session), "attempts": [dict(row) for row in attempts]}

@@ -63,6 +63,8 @@ class DeckSummaryQueryTests(unittest.TestCase):
                 for kind in ("multiple_choice", "enumeration", "problem")
             },
             "totalMisses": sum(card.times_missed for card in cards),
+            # These fixture cards were never studied, so every one is new (Phase 2 progress contract).
+            "progress": {"new": len(cards), "learning": 0, "mastered": 0, "due": 0},
         }
 
     def test_list_and_detail_match_old_summaries(self) -> None:
