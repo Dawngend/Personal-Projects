@@ -215,7 +215,7 @@ def create_app(
                 if job["status"] in {"complete", "failed"}:
                     break
                 import asyncio
-                await asyncio.sleep(0.1)
+                await asyncio.sleep(0.5)
 
         return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
@@ -242,7 +242,7 @@ def create_app(
                 if job["status"] in {"complete", "failed"}:
                     break
                 import asyncio
-                await asyncio.sleep(0.1)
+                await asyncio.sleep(0.5)
 
         return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 

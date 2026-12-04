@@ -7,10 +7,13 @@ from contextlib import contextmanager
 import json
 from pathlib import Path
 import sqlite3
+import threading
 from typing import Any, Iterable
 
 
 DEFAULT_DATABASE_PATH = Path("Database") / "reviewer.db"
+_initialized_databases: set[Path] = set()
+_schema_lock = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -92,16 +95,24 @@ def initialize_schema(connection: sqlite3.Connection) -> None:
 
 @contextmanager
 def open_connection(database_path: str | Path):
-    """Provide a transactional connection that always closes on Windows too."""
+    """Open a connection; initialize schema and WAL once per DB path per process.
 
-    path = Path(database_path)
+    API and worker startup open the first connection before polling begins.
+    Per-connection timeout and foreign-key settings still apply on every open.
+    """
+
+    path = Path(database_path).resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path, timeout=30.0)
-    connection.execute("PRAGMA journal_mode=WAL")
-    connection.execute("PRAGMA busy_timeout=5000")
-    connection.execute("PRAGMA foreign_keys=ON")
-    initialize_schema(connection)
     try:
+        connection.execute("PRAGMA busy_timeout=5000")
+        connection.execute("PRAGMA foreign_keys=ON")
+        with _schema_lock:
+            if path not in _initialized_databases:
+                connection.execute("PRAGMA journal_mode=WAL")
+                initialize_schema(connection)
+                connection.commit()
+                _initialized_databases.add(path)
         yield connection
     except Exception:
         connection.rollback()

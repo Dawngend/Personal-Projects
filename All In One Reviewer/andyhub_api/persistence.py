@@ -178,6 +178,11 @@ class ApiRepository:
         """Atomically claim work; running jobs are reclaimed after a process restart."""
         with self._connection() as connection:
             connection.row_factory = sqlite3.Row
+            # Idle polling must not acquire a write lock. Recheck under the lock below.
+            if not connection.execute(
+                "SELECT 1 FROM generation_jobs WHERE status IN ('queued', 'running') LIMIT 1"
+            ).fetchone():
+                return None
             # Serialize the claim: two workers must not take the same row.
             if not connection.in_transaction:
                 connection.execute("BEGIN IMMEDIATE")
@@ -242,6 +247,11 @@ class ApiRepository:
         """Atomically claim note work and stop poison jobs from blocking the queue."""
         with self._connection() as connection:
             connection.row_factory = sqlite3.Row
+            # Keep restart recovery eligible without taking a write lock while idle.
+            if not connection.execute(
+                "SELECT 1 FROM note_jobs WHERE status IN ('queued', 'running') LIMIT 1"
+            ).fetchone():
+                return None
             if not connection.in_transaction:
                 connection.execute("BEGIN IMMEDIATE")
             while True:

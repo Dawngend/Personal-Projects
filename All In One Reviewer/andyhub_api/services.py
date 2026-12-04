@@ -461,7 +461,7 @@ class GenerationService:
             with self._work_lock:
                 worked = self.run_pending_once()
             if not worked:
-                self._stop.wait(0.1)
+                self._stop.wait(0.5)
 
 
 class NoteService:
@@ -614,7 +614,7 @@ class NoteService:
             with self._work_lock:
                 worked = self.run_pending_once()
             if not worked:
-                self._stop.wait(0.1)
+                self._stop.wait(0.5)
 
 
 class QuizService:
