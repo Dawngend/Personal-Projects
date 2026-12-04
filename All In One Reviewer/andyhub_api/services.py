@@ -293,14 +293,14 @@ class DeckService:
         if search:
             needle = search.casefold()
             decks = [deck for deck in decks if needle in deck.name.casefold() or needle in deck.subject.casefold()]
-        counts, progress = self.cards.summary_counts_by_deck(study.today().isoformat())
+        counts, progress = self.cards.study_counts_by_deck(study.today().isoformat())
         return [self._summary(deck, counts.get(deck.id, {}), progress.get(deck.id, {})) for deck in decks[:limit]]
 
     def get(self, deck_id: int, include_cards: bool = False) -> DeckDetail:
         deck = self.decks.get(deck_id)
         if not deck:
             raise _not_found("Deck")
-        counts, progress = self.cards.summary_counts_by_deck(study.today().isoformat(), deck_id)
+        counts, progress = self.cards.study_counts_by_deck(study.today().isoformat(), deck_id)
         summary = self._summary(deck, counts.get(deck.id, {}), progress.get(deck.id, {}))
         return DeckDetail(**summary.model_dump(), cards=[safe_card(card) for card in self.cards.list_for_deck(deck.id)] if include_cards else None)
 
@@ -678,7 +678,7 @@ class QuizService:
             matched_tier = outcome.tier if outcome.matched else None
         self.repository.record_attempt(session_id, card_id, correct)
         attempt = self.repository.attempt_for_current_card(session_id, card_id)
-        complete = bool(attempt and attempt["status"] in {"correct", "revealed"})
+        complete = bool(attempt and attempt["status"] == "correct")
         if correct:
             feedback = "Correct."
         elif complete:
@@ -706,7 +706,7 @@ class QuizService:
         order = json.loads(session["card_order"])
         if session["current_index"] < len(order):
             attempt = self.repository.attempt_for_current_card(session_id, order[session["current_index"]])
-            if not attempt or attempt["status"] not in {"correct", "revealed"}:
+            if not attempt or attempt["status"] != "correct":
                 raise HTTPException(status_code=409, detail={"code": "card_not_resolved", "message": "Answer correctly or reveal the solution before advancing"})
         self.repository.advance(session_id)
         return self._view(session_id)
@@ -715,12 +715,14 @@ class QuizService:
         data = self.repository.summary(session_id)
         attempts = data["attempts"]
         missed_ids = [item["card_id"] for item in attempts if item["wrong_count"] > 0]
-        missed_cards = [self.cards.get(card_id) for card_id in missed_ids]
         return SessionSummary(
             total_questions=len(json.loads(data["session"]["card_order"])), attempted=len(attempts),
             correct=sum(item["status"] == "correct" and not item["revealed"] for item in attempts),
             missed_card_ids=missed_ids,
-            missed_cards=[MissedCard(id=card.id, prompt=card.question) for card in missed_cards if card is not None],
+            missed_cards=[
+                MissedCard(id=item["card_id"], prompt=item["prompt"])
+                for item in attempts if item["wrong_count"] > 0 and item["prompt"] is not None
+            ],
             revealed_card_ids=[item["card_id"] for item in attempts if item["revealed"]],
             complete=bool(data["session"]["completed"]),
         )

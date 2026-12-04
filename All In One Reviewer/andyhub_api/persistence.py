@@ -36,7 +36,13 @@ class StoredModule:
 
 
 class ApiRepository:
-    """Keeps Phase 2 tables beside the unchanged legacy deck/card schema."""
+    """Store API data and resumable study sessions beside the deck/card schema.
+
+    One pass_index per attempted card distinguishes retries from queued returns.
+    NULL identifies an original legacy pass without rewriting attempt history.
+    Reveals resolve a pass with status 'correct'; the revealed flag retains the
+    distinction for summaries, while card scheduling records the result as wrong.
+    """
 
     def __init__(self, database_path: str | Path) -> None:
         self.database_path = Path(database_path)
@@ -125,24 +131,11 @@ class ApiRepository:
             if "pass_index" not in attempt_columns:
                 try:
                     connection.execute(
-                        "ALTER TABLE quiz_attempts ADD COLUMN pass_index INTEGER NOT NULL DEFAULT 0"
+                        "ALTER TABLE quiz_attempts ADD COLUMN pass_index INTEGER"
                     )
                 except sqlite3.OperationalError as error:
                     if "duplicate column name" not in str(error):
                         raise
-                else:
-                    connection.execute(
-                        "UPDATE quiz_attempts SET status = 'revealed' WHERE revealed = 1"
-                    )
-                    # Resume pre-upgrade sessions at their original card positions.
-                    for session_id, card_order in connection.execute(
-                        "SELECT id, card_order FROM quiz_sessions"
-                    ).fetchall():
-                        for index, card_id in enumerate(json.loads(card_order)):
-                            connection.execute(
-                                "UPDATE quiz_attempts SET pass_index = ? WHERE session_id = ? AND card_id = ?",
-                                (index, session_id, card_id),
-                            )
 
     def list_modules(self) -> list[StoredModule]:
         with self._connection() as connection:
@@ -376,7 +369,8 @@ class ApiRepository:
     def record_attempt(self, session_id: str, card_id: int, correct: bool, *, revealed: bool = False) -> bool:
         """Schedule once per pass; retain one lifetime miss per card/session."""
         with self._connection() as connection:
-            # Serialize the first-answer check, scheduling, and queue append.
+            # Lock before reading: concurrent first submits must not double-insert,
+            # count two misses, schedule twice, or append two return passes.
             if not connection.in_transaction:
                 connection.execute("BEGIN IMMEDIATE")
             session = connection.execute(
@@ -392,11 +386,13 @@ class ApiRepository:
                 "WHERE session_id = ? AND card_id = ?",
                 (session_id, card_id),
             ).fetchone()
-            first_in_pass = row is None or row[3] != index
-            if not first_in_pass and row[0] in {"correct", "revealed"}:
+            # NULL denotes a pre-upgrade attempt in its original, unique pass.
+            first_in_pass = row is None or (row[3] is not None and row[3] != index)
+            # A late double-submit cannot undo a correct answer or reveal.
+            if not first_in_pass and row[0] == "correct":
                 return False
             first_miss = not correct and (row is None or row[1] == 0)
-            status = "revealed" if revealed else "correct" if correct else "wrong"
+            status = "correct" if correct or revealed else "wrong"
             if row is None:
                 connection.execute(
                     "INSERT INTO quiz_attempts (session_id, card_id, status, wrong_count, revealed, pass_index) "
@@ -438,7 +434,8 @@ class ApiRepository:
             connection.row_factory = sqlite3.Row
             row = connection.execute(
                 "SELECT a.* FROM quiz_attempts a LEFT JOIN quiz_sessions s ON s.id = a.session_id "
-                "WHERE a.session_id = ? AND a.card_id = ? AND a.pass_index = COALESCE(s.current_index, 0)",
+                "WHERE a.session_id = ? AND a.card_id = ? "
+                "AND (a.pass_index IS NULL OR a.pass_index = COALESCE(s.current_index, 0))",
                 (session_id, card_id),
             ).fetchone()
         return dict(row) if row else None
@@ -469,5 +466,9 @@ class ApiRepository:
         with self._connection() as connection:
             connection.row_factory = sqlite3.Row
             session = connection.execute("SELECT * FROM quiz_sessions WHERE id = ?", (session_id,)).fetchone()
-            attempts = connection.execute("SELECT * FROM quiz_attempts WHERE session_id = ?", (session_id,)).fetchall()
+            attempts = connection.execute(
+                "SELECT a.*, c.question AS prompt FROM quiz_attempts a "
+                "LEFT JOIN cards c ON c.id = a.card_id WHERE a.session_id = ?",
+                (session_id,),
+            ).fetchall()
         return {"session": dict(session), "attempts": [dict(row) for row in attempts]}

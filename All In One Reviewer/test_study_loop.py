@@ -1,5 +1,6 @@
 """Deterministic, temporary-database regressions for the study loop API."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date, timedelta
 import sqlite3
@@ -8,6 +9,8 @@ from fastapi.testclient import TestClient
 import pytest
 
 from andyhub_api import study
+from andyhub_api.persistence import ApiRepository
+from andyhub_api.services import QuizService
 from andyhub_api.main import create_app
 from andyhub_api.settings import Settings
 from repositories import CardRepository, DeckRepository, NewCard, initialize_schema
@@ -447,3 +450,126 @@ def test_schema_initialization_is_idempotent_and_does_not_invent_legacy_history(
         assert connection.execute(
             "SELECT srs_box, srs_due, last_result FROM cards WHERE question = 'New question'"
         ).fetchone() == (0, None, None)
+
+
+def test_legacy_repository_summary_contract_is_unchanged(api):
+    _, settings = api
+    deck = DeckRepository(settings.database_path).create_with_cards(
+        "Mixed", "", "Math",
+        [
+            NewCard("multiple_choice", "First", "4"),
+            NewCard("multiple_choice", "Second", "4"),
+            NewCard("custom", "Other", "4"),
+        ],
+    )
+    empty = DeckRepository(settings.database_path).create("Empty", "", "Math")
+    repository = CardRepository(settings.database_path)
+    cards = repository.list_for_deck(deck.id)
+    repository.increment_miss_count(cards[0].id, 2)
+    repository.increment_miss_count(cards[2].id, 3)
+    assert repository.summary_counts_by_deck() == {
+        deck.id: {"multiple_choice": (2, 2), "custom": (1, 3)},
+    }
+    assert empty.id not in repository.summary_counts_by_deck()
+
+
+@pytest.mark.parametrize("action", ["answer", "reveal"])
+def test_non_current_and_completed_submissions_are_explicit_errors(api, action):
+    client, settings = api
+    deck, cards = make_deck(settings, count=2, card_type="problem")
+    session = start(client, deck.id)
+    other_id = next(card.id for card in cards if card.id != session["card"]["id"])
+
+    def submit(card_id):
+        prefix = f"/api/v1/quiz-sessions/{session['id']}"
+        if action == "reveal":
+            return client.post(f"{prefix}/cards/{card_id}/reveal-solution")
+        return client.post(
+            f"{prefix}/answers",
+            json={"cardId": card_id, "answer": {"type": "problem", "value": "4"}},
+        )
+
+    response = submit(other_id)
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "not_current_card"
+    assert state(settings, other_id) == (0, None, None)
+    assert client.get(f"/api/v1/quiz-sessions/{session['id']}/summary").json()["attempted"] == 0
+    for _ in cards:
+        answer(client, session)
+        session = advance(client, session)
+    before = [state(settings, card.id) for card in cards]
+    response = submit(other_id)
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "not_current_card"
+    assert [state(settings, card.id) for card in cards] == before
+
+
+@pytest.mark.parametrize("status,wrong_count,revealed", [("correct", 0, 0), ("correct", 1, 1), ("wrong", 1, 0)])
+def test_existing_attempts_resume_without_rewriting_history(tmp_path, monkeypatch, status, wrong_count, revealed):
+    monkeypatch.setattr(study, "today", lambda: TODAY)
+    database_path = tmp_path / "legacy_sessions.db"
+    deck = DeckRepository(database_path).create_with_cards(
+        "Legacy", "", "Math", [NewCard("multiple_choice", prompt, "4") for prompt in ("First", "Second")],
+    )
+    cards = CardRepository(database_path).list_for_deck(deck.id)
+    with closing(sqlite3.connect(database_path)) as connection:
+        connection.executescript(
+            """
+            CREATE TABLE quiz_sessions (
+                id TEXT PRIMARY KEY, deck_id INTEGER NOT NULL, mode TEXT NOT NULL, card_order TEXT NOT NULL,
+                current_index INTEGER NOT NULL DEFAULT 0, completed INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE quiz_attempts (
+                session_id TEXT NOT NULL, card_id INTEGER NOT NULL, status TEXT NOT NULL,
+                wrong_count INTEGER NOT NULL DEFAULT 0, revealed INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (session_id, card_id)
+            );
+            """
+        )
+        connection.execute(
+            "INSERT INTO quiz_sessions (id, deck_id, mode, card_order, current_index) VALUES ('legacy', ?, 'all', ?, 1)",
+            (deck.id, f"[{cards[0].id}, {cards[1].id}]"),
+        )
+        original = [
+            ("legacy", cards[0].id, "correct", 0, 0),
+            ("legacy", cards[1].id, status, wrong_count, revealed),
+        ]
+        connection.executemany("INSERT INTO quiz_attempts VALUES (?, ?, ?, ?, ?)", original)
+        connection.commit()
+    ApiRepository(database_path)
+    repository = ApiRepository(database_path)
+    with closing(sqlite3.connect(database_path)) as connection:
+        assert connection.execute("SELECT * FROM quiz_attempts ORDER BY card_id").fetchall() == [
+            (*row, None) for row in original
+        ]
+    service = QuizService(repository, database_path)
+    if status == "wrong":
+        assert service.grade("legacy", cards[1].id, "multiple_choice", "4").complete is True
+    assert service.advance("legacy").complete is True
+    stored_cards = CardRepository(database_path).list_for_deck(deck.id)
+    assert [(card.srs_box, card.srs_due, card.last_result) for card in stored_cards] == [
+        (0, None, None), (0, None, None),
+    ]
+
+
+def test_parallel_submissions_schedule_and_requeue_once_per_pass(api):
+    client, settings = api
+    deck, cards = make_deck(settings)
+    card_id = cards[0].id
+    session = start(client, deck.id)
+    repository = ApiRepository(settings.database_path)
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(lambda _: repository.record_attempt(session["id"], card_id, False), range(6)))
+    assert results.count(True) == 1
+    waiting = client.get(f"/api/v1/quiz-sessions/{session['id']}").json()
+    assert waiting["totalQuestions"] == 2
+    assert waiting["requeued"] == 1
+    assert state(settings, card_id) == (1, "2026-12-05", "wrong")
+    answer(client, session)
+    session = advance(client, session)
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(lambda _: repository.record_attempt(session["id"], card_id, True), range(6)))
+    assert state(settings, card_id) == (2, "2026-12-07", "correct")
+    assert CardRepository(settings.database_path).get(card_id).times_missed == 1
+    assert advance(client, session)["complete"] is True

@@ -215,7 +215,19 @@ class CardRepository:
             ).fetchall()
         return [Card(*row) for row in rows]
 
-    def summary_counts_by_deck(
+    def summary_counts_by_deck(self) -> dict[int, dict[str, tuple[int, int]]]:
+        """Return legacy per-type card and lifetime-miss counts."""
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT deck_id, type, COUNT(*), SUM(times_missed) "
+                "FROM cards GROUP BY deck_id, type"
+            ).fetchall()
+        counts: dict[int, dict[str, tuple[int, int]]] = {}
+        for deck_id, card_type, count, misses in rows:
+            counts.setdefault(deck_id, {})[card_type] = (count, misses)
+        return counts
+
+    def study_counts_by_deck(
         self, today: str, deck_id: int | None = None
     ) -> tuple[dict[int, dict[str, tuple[int, int]]], dict[int, dict[str, int]]]:
         """Aggregate legacy type counts and study progress in one card-table scan."""
