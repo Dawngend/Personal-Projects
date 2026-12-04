@@ -1,0 +1,110 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { setTimeout as sleep } from "node:timers/promises";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { StudySession } from "../components/study/study-session";
+
+const mocks = vi.hoisted(() => ({
+  getSession: vi.fn(),
+  submitAnswer: vi.fn(),
+  advanceSession: vi.fn(),
+}));
+vi.mock("@/lib/api", () => ({ api: mocks }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => {} }) }));
+
+const session = {
+  id: "quiz_1",
+  deck: { id: 1, name: "Deck" },
+  totalQuestions: 2,
+  currentIndex: 0,
+  complete: false,
+  card: {
+    id: 1,
+    type: "multiple_choice",
+    question: "Pick one",
+    options: ["Alpha", "Beta", "Gamma"],
+  },
+};
+
+let root: Root;
+let container: HTMLElement;
+
+// react-query tells React about changes on a timer, so steps wait for timer ticks.
+async function mount() {
+  const queryClient = new QueryClient();
+  await act(async () => {
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <StudySession sessionId="quiz_1" />
+      </QueryClientProvider>,
+    );
+  });
+  await vi.waitFor(async () => {
+    await act(async () => sleep(0));
+    expect(container.querySelector("[role=radio]")).not.toBeNull();
+  });
+}
+
+async function press(key: string) {
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+  });
+  await act(async () => sleep(0));
+}
+
+beforeEach(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  sessionStorage.clear();
+  mocks.getSession.mockResolvedValue(session);
+  mocks.submitAnswer.mockResolvedValue({ correct: true, complete: true, feedback: "Right." });
+  // Never resolves, so the "advancing" state stays in place for a second Enter.
+  mocks.advanceSession.mockReturnValue(new Promise(() => {}));
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  vi.clearAllMocks();
+});
+
+describe("study session keyboard", () => {
+  it("submits a choice with its number key before the card is resolved", async () => {
+    await mount();
+    await press("2");
+    expect(mocks.submitAnswer).toHaveBeenCalledTimes(1);
+    expect(mocks.submitAnswer).toHaveBeenCalledWith("quiz_1", 1, {
+      type: "multiple_choice",
+      value: "Beta",
+    });
+  });
+
+  it("ignores number keys once the card is resolved", async () => {
+    await mount();
+    await press("2");
+    await press("1");
+    await press("3");
+    expect(mocks.submitAnswer).toHaveBeenCalledTimes(1);
+    const choices = container.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+    expect([...choices].every((choice) => choice.disabled)).toBe(true);
+    expect(choices[1].getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("does not advance on Enter before the card is resolved", async () => {
+    await mount();
+    await press("Enter");
+    expect(mocks.advanceSession).not.toHaveBeenCalled();
+  });
+
+  it("advances exactly once however many times Enter is pressed", async () => {
+    await mount();
+    await press("2");
+    await press("Enter");
+    await press("Enter");
+    expect(mocks.advanceSession).toHaveBeenCalledTimes(1);
+  });
+});
