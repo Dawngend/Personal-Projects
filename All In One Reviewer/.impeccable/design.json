@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-10T08:41:24.861Z",
+  "title": "AndyHub Proof Garden",
+  "extensions": {
+    "breakpoints": [
+      {
+        "name": "module-reviewer-stack",
+        "value": "900px"
+      },
+      {
+        "name": "workshop-and-study-stack",
+        "value": "820px"
+      },
+      {
+        "name": "deck-detail-stack",
+        "value": "760px"
+      },
+      {
+        "name": "note-detail-stack",
+        "value": "680px"
+      },
+      {
+        "name": "compact-workspace-and-forms",
+        "value": "640px"
+      }
+    ],
+    "motion": [
+      {
+        "name": "upload-state",
+        "value": "0.18s ease",
+        "purpose": "Upload target border and background; Choose files background and text."
+      },
+      {
+        "name": "generate-hover",
+        "value": "0.18s ease",
+        "purpose": "Generate deck background and transform; enabled hover lifts 2px."
+      },
+      {
+        "name": "study-choice-hover",
+        "value": "0.15s ease",
+        "purpose": "Study choice border and background."
+      },
+      {
+        "name": "generation-trace",
+        "value": "0.24s easeOut",
+        "purpose": "Idle opacity 0.55, active and complete opacity 1, active offset 2px. No animation target when reduced motion is requested."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "0.01ms",
+        "purpose": "With prefers-reduced-motion: reduce, CSS shortens animations and transitions, limits animations to one iteration, and sets scroll behavior to auto."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Generate deck",
+      "kind": "button",
+      "refersTo": "generate-deck-button",
+      "description": "Orchid workshop action; graphite with a small lift on enabled hover.",
+      "html": "<button type=\"button\" class=\"ds-generate\">Generate deck →</button>",
+      "css": ".ds-generate { border: 0; background: var(--orchid-ink); color: white; padding: 15px 20px; font-family: var(--font-body); font-weight: 700; cursor: pointer; transition: transform 0.18s ease, background 0.18s ease; } .ds-generate:hover:not(:disabled) { background: var(--graphite); transform: translateY(-2px); } .ds-generate:disabled { cursor: not-allowed; opacity: 0.6; } .ds-generate:focus-visible { outline: 3px solid var(--signal-amber); outline-offset: 3px; } @media (max-width: 820px) { .ds-generate { width: 100%; } } @media (prefers-reduced-motion: reduce) { .ds-generate { transition-duration: 0.01ms !important; } }"
+    },
+    {
+      "name": "Start",
+      "kind": "button",
+      "refersTo": "start-due-button",
+      "description": "Graphite action for a due deck in Today.",
+      "html": "<button type=\"button\" class=\"ds-start\">Start</button>",
+      "css": ".ds-start { border: 0; background: var(--graphite); color: var(--mist-paper); padding: 10px 18px; font-family: var(--font-body); font-weight: 700; cursor: pointer; } .ds-start:hover:not(:disabled) { background: var(--orchid-ink); } .ds-start:disabled { opacity: 0.6; } .ds-start:focus-visible { outline: 3px solid var(--signal-amber); outline-offset: 3px; }"
+    },
+    {
+      "name": "Deck brief field",
+      "kind": "input",
+      "refersTo": "deck-brief-input",
+      "description": "Square paper field with an uppercase mono label and mixed-case input text.",
+      "html": "<label class=\"ds-brief\">Deck name<input placeholder=\"Linear Algebra — Midterm 1\"></label>",
+      "css": ".ds-brief { display: grid; gap: 7px; color: #494450; font-family: var(--font-mono); font-size: 0.68rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; } .ds-brief input { min-width: 0; border: 1px solid var(--mist-line); border-radius: 0; background: var(--mist-paper); padding: 12px; color: var(--graphite); font-family: var(--font-body); font-size: 0.97rem; font-weight: 500; letter-spacing: normal; text-transform: none; } .ds-brief input:focus-visible { outline: 3px solid var(--signal-amber); outline-offset: 3px; }"
+    },
+    {
+      "name": "Workspace navigation",
+      "kind": "nav",
+      "description": "Compact graphite links with an orchid arrow on Create deck.",
+      "html": "<nav class=\"ds-nav\" aria-label=\"Workspace navigation\"><a href=\"/notes\">Notes</a><a href=\"/decks/new\">Create deck <span aria-hidden=\"true\">↗</span></a></nav>",
+      "css": ".ds-nav { display: flex; align-items: center; justify-content: space-between; gap: 20px; } .ds-nav a { color: var(--graphite); font-family: var(--font-mono); font-size: 0.75rem; font-weight: 600; text-decoration: none; text-transform: uppercase; letter-spacing: 0.08em; } .ds-nav span { color: var(--orchid-ink); font-size: 1rem; } .ds-nav a:focus-visible { outline: 3px solid var(--signal-amber); outline-offset: 3px; }"
+    },
+    {
+      "name": "Deck question-count tag",
+      "kind": "chip",
+      "description": "Non-interactive mono tag for a deck’s question type and count.",
+      "html": "<span class=\"ds-count-tag\">multiple choice 5</span>",
+      "css": ".ds-count-tag { border: 1px solid var(--mist-line); padding: 4px 7px; color: #5e5765; font-family: var(--font-mono); font-size: 0.61rem; text-transform: uppercase; }"
+    },
+    {
+      "name": "Today panel",
+      "kind": "card",
+      "description": "Mist-to-orchid panel for due study on the workspace.",
+      "html": "<section class=\"ds-today\"><p class=\"ds-today-label\">Today</p><h2>Today</h2><p class=\"ds-today-state\">Checking what is due…</p></section>",
+      "css": ".ds-today { border: 1px solid var(--mist-line); background: linear-gradient(122deg, var(--mist-paper), var(--orchid-wash)); padding: 32px; } .ds-today-label { margin: 0; color: var(--orchid-ink); font-family: var(--font-mono); font-size: 0.68rem; font-weight: 600; letter-spacing: 0.11em; text-transform: uppercase; } .ds-today h2 { margin: 9px 0 16px; font-family: var(--font-display); font-size: 1.6rem; font-weight: inherit; letter-spacing: -0.04em; } .ds-today-state { margin: 0; max-width: 510px; color: #585461; font-family: var(--font-body); } @media (max-width: 640px) { .ds-today { padding: 24px; } }"
+    },
+    {
+      "name": "Question style option",
+      "kind": "custom",
+      "description": "Orchid border, wash, and inset stripe distinguish the checked radio tile.",
+      "html": "<label class=\"ds-style-option\"><input type=\"radio\" name=\"question-style\" value=\"multiple_choice\" checked><span><strong>Multiple choice</strong><small>Choose one exact option.</small></span></label>",
+      "css": ".ds-style-option { position: relative; border: 1px solid var(--mist-line); background: rgba(246, 246, 251, 0.76); padding: 15px; cursor: pointer; } .ds-style-option:has(input:checked) { border-color: var(--orchid-ink); background: var(--orchid-wash); box-shadow: inset 3px 0 var(--orchid-ink); } .ds-style-option input { position: absolute; opacity: 0; } .ds-style-option strong, .ds-style-option small { display: block; } .ds-style-option strong { font-family: var(--font-display); font-size: 1.05rem; letter-spacing: -0.03em; } .ds-style-option small { margin-top: 5px; color: #625d6b; font-family: var(--font-body); font-size: 0.84rem; line-height: 1.25; } .ds-style-option input:focus-visible { outline: 3px solid var(--signal-amber); outline-offset: 3px; }"
+    }
+  ]
+}
