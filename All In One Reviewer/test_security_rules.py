@@ -1,10 +1,11 @@
-"""Offline regressions for quiz answer and module upload security."""
+"""Offline regressions for AndyHub security rules."""
 
 from __future__ import annotations
 
 import builtins
 from io import BytesIO
 from time import perf_counter
+from types import SimpleNamespace
 from unittest.mock import Mock
 from zipfile import ZipFile, ZipInfo
 
@@ -14,6 +15,7 @@ from PIL import Image
 from pptx import Presentation
 
 from andyhub_api.main import create_app
+from andyhub_api.persistence import ApiRepository
 from andyhub_api.settings import Settings
 from extractor import extract_text_from_pptx
 from grading import _symbolic_equivalent, grade_problem_answer
@@ -30,20 +32,29 @@ def max_upload_bytes():
 
 
 @pytest.fixture
-def client(tmp_path, max_upload_bytes):
-    settings = Settings(
-        database_path=tmp_path / "reviewer.db",
-        uploads_directory=tmp_path / "uploads",
-        extraction_cache_directory=tmp_path / "cache",
-        max_upload_bytes=max_upload_bytes,
-        initialize_course_memory=False,
-        start_generation_worker=False,
-    )
-    app = create_app(
-        settings,
-        dependencies_factory=Mock(side_effect=AssertionError("Security tests must not start generation")),
-    )
-    with TestClient(app) as client:
+def client_factory(tmp_path):
+    def make_client(*, chat_clock=perf_counter, **settings_overrides):
+        settings = Settings(
+            database_path=tmp_path / "reviewer.db",
+            uploads_directory=tmp_path / "uploads",
+            extraction_cache_directory=tmp_path / "cache",
+            initialize_course_memory=False,
+            start_generation_worker=False,
+            **settings_overrides,
+        )
+        app = create_app(
+            settings,
+            dependencies_factory=Mock(side_effect=AssertionError("Security tests must not start generation")),
+            chat_clock=chat_clock,
+        )
+        return TestClient(app)
+
+    return make_client
+
+
+@pytest.fixture
+def client(client_factory, max_upload_bytes):
+    with client_factory(max_upload_bytes=max_upload_bytes) as client:
         yield client
 
 
@@ -248,3 +259,98 @@ def test_extract_pptx_skips_tiff_and_keeps_slide_text(tmp_path, monkeypatch):
 
     assert "Text beside a TIFF" in text
     ocr.assert_not_called()
+
+
+@pytest.fixture
+def module_id(client):
+    return _upload_pdf_module(client)
+
+
+def _upload_pdf_module(client, filename="notes.pdf"):
+    response = _upload(client, filename, f"%PDF-1.4\n{filename}".encode(), PDF)
+    assert response.status_code == 201
+    return response.json()["items"][0]["id"]
+
+
+JOB_REQUESTS = [
+    ("/api/v1/generation-jobs", {"deckName": "Review", "subject": "Math", "totalQuestions": 1}),
+    ("/api/v1/note-jobs", {"title": "Review", "subject": "Math"}),
+]
+
+
+def test_generation_and_note_queues_have_independent_caps(client_factory):
+    with client_factory(max_active_jobs=2) as client:
+        module_id = _upload_pdf_module(client)
+        repository = ApiRepository(client.app.state.settings.database_path)
+
+        for url, fields in JOB_REQUESTS:
+            payload = {**fields, "moduleIds": [module_id]}
+            for _ in range(2):
+                response = client.post(url, json=payload)
+                assert response.status_code == 202
+                assert response.json()["status"] == "queued"
+            response = client.post(url, json=payload)
+            assert response.status_code == 429
+            assert response.json()["error"]["code"] == "queue_full"
+
+        transitions = [
+            (repository.claim_next_job, repository.update_job, "complete"),
+            (repository.claim_next_note_job, repository.update_note_job, "failed"),
+        ]
+        for (url, fields), (claim, update, terminal_status) in zip(JOB_REQUESTS, transitions):
+            payload = {**fields, "moduleIds": [module_id]}
+            running_job = claim()
+            response = client.post(url, json=payload)
+            assert response.status_code == 429
+            assert response.json()["error"]["code"] == "queue_full"
+
+            update(running_job["id"], status=terminal_status)
+            assert client.post(url, json=payload).status_code == 202
+
+
+def test_tutor_rate_limit_is_shared_and_slides(client_factory, monkeypatch):
+    clock = Mock(return_value=0.0)
+    chunk = SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content="Tutor reply"))])
+    complete = Mock(return_value=[chunk])
+    groq_client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=complete)))
+    get_client = Mock(return_value=groq_client)
+    monkeypatch.setattr("andyhub_api.services._get_client", get_client)
+    monkeypatch.setattr("andyhub_api.services.process_module_file_v2", lambda _: "Module text")
+
+    with client_factory(chat_requests_per_minute=2, chat_clock=clock) as client:
+        first = _upload_pdf_module(client)
+        second = _upload_pdf_module(client, "other.pdf")
+
+        def reply(module_id):
+            return client.post(f"/api/v1/modules/{module_id}/chat/events", json={"message": "Explain this"})
+
+        assert reply(first).status_code == 200
+        clock.return_value = 30.0
+        assert reply(second).status_code == 200
+        clock.return_value = 59.0
+        response = reply(second)
+        assert response.status_code == 429
+        assert response.json()["error"]["code"] == "rate_limited"
+        assert get_client.call_count == complete.call_count == 2
+
+        clock.return_value = 61.0
+        response = reply(second)
+        assert response.status_code == 200
+        assert "Tutor reply" in response.text
+        assert reply(first).status_code == 429
+        assert get_client.call_count == complete.call_count == 3
+
+
+@pytest.mark.parametrize(("environment", "status_code"), [("production", 404), ("development", 200)])
+def test_api_docs_visibility(client_factory, environment, status_code):
+    with client_factory(environment=environment) as client:
+        for url in ("/docs", "/redoc", "/openapi.json"):
+            assert client.get(url).status_code == status_code
+
+
+@pytest.mark.parametrize(("url", "fields"), JOB_REQUESTS)
+def test_job_request_limits_module_count(client, module_id, url, fields):
+    assert client.post(url, json={**fields, "moduleIds": [module_id] * 20}).status_code == 202
+    response = client.post(url, json={**fields, "moduleIds": [module_id] * 21})
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"

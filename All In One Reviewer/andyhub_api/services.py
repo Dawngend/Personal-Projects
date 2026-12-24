@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 import hashlib
 import json
 import logging
@@ -264,10 +265,25 @@ CHAT_CONTEXT_CHARS = 24000
 
 
 class ChatService:
-    def __init__(self, settings: Settings, repository: ApiRepository, module_service: ModuleService) -> None:
+    def __init__(
+        self, settings: Settings, repository: ApiRepository, module_service: ModuleService,
+        *, clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self.settings = settings
         self.repository = repository
         self.module_service = module_service
+        self._clock = clock
+        self._request_times: deque[float] = deque()
+        self._rate_lock = threading.Lock()
+
+    def check_rate_limit(self) -> None:
+        with self._rate_lock:
+            now = self._clock()
+            while self._request_times and self._request_times[0] <= now - 60:
+                self._request_times.popleft()
+            if len(self._request_times) >= self.settings.chat_requests_per_minute:
+                raise HTTPException(status_code=429, detail={"code": "rate_limited", "message": "Tutor chat rate limit reached"})
+            self._request_times.append(now)
 
     def history(self, module_id: str) -> list[ChatMessage]:
         if not self.repository.get_module(module_id):
@@ -374,7 +390,10 @@ class GenerationService:
         missing = [module_id for module_id in request.module_ids if not self.repository.get_module(module_id)]
         if missing:
             raise HTTPException(status_code=422, detail={"code": "unknown_modules", "message": "One or more module IDs do not exist", "details": {"module_ids": missing}})
-        return self.job(self.repository.create_job(request))
+        job_id = self.repository.create_job(request, max_active_jobs=self.settings.max_active_jobs)
+        if job_id is None:
+            raise HTTPException(status_code=429, detail={"code": "queue_full", "message": "Generation job queue is full"})
+        return self.job(job_id)
 
     def job(self, job_id: str) -> GenerationJob:
         row = self.repository.get_job(job_id)
@@ -521,7 +540,10 @@ class NoteService:
         missing = [module_id for module_id in request.module_ids if not self.repository.get_module(module_id)]
         if missing:
             raise HTTPException(status_code=422, detail={"code": "unknown_modules", "message": "One or more module IDs do not exist", "details": {"module_ids": missing}})
-        return self.job(self.repository.create_note_job(request))
+        job_id = self.repository.create_note_job(request, max_active_jobs=self.settings.max_active_jobs)
+        if job_id is None:
+            raise HTTPException(status_code=429, detail={"code": "queue_full", "message": "Note job queue is full"})
+        return self.job(job_id)
 
     def job(self, job_id: str) -> NoteJob:
         row = self.repository.get_note_job(job_id)

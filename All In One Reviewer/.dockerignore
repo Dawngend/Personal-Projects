@@ -27,3 +27,4 @@ deploy/staging/cloudflared/config.yml
 deploy/staging/cloudflared/*.json
 deploy/staging/secrets
 _Backups
+groq_raw_error.txt

@@ -166,14 +166,17 @@ class ApiRepository:
             )
         return module
 
-    def create_job(self, payload: Any) -> str:
+    def create_job(self, payload: Any, *, max_active_jobs: int | None = None) -> str | None:
         job_id = f"gen_{uuid4().hex}"
         with self._connection() as connection:
-            connection.execute(
-                "INSERT INTO generation_jobs (id, deck_name, subject, module_ids, question_style, total_questions, status, stage) VALUES (?, ?, ?, ?, ?, ?, 'queued', 'queued')",
-                (job_id, payload.deck_name, payload.subject, json.dumps(payload.module_ids), payload.question_style, payload.total_questions),
+            # Check capacity in the INSERT so concurrent submissions cannot overbook the queue.
+            cursor = connection.execute(
+                "INSERT INTO generation_jobs (id, deck_name, subject, module_ids, question_style, total_questions, status, stage) "
+                "SELECT ?, ?, ?, ?, ?, ?, 'queued', 'queued' "
+                "WHERE ? IS NULL OR (SELECT COUNT(*) FROM generation_jobs WHERE status IN ('queued', 'running')) < ?",
+                (job_id, payload.deck_name, payload.subject, json.dumps(payload.module_ids), payload.question_style, payload.total_questions, max_active_jobs, max_active_jobs),
             )
-        return job_id
+        return job_id if cursor.rowcount else None
 
     def get_job(self, job_id: str) -> dict[str, Any] | None:
         with self._connection() as connection:
@@ -243,15 +246,16 @@ class ApiRepository:
         with self._connection() as connection:
             connection.execute(f"UPDATE generation_jobs SET {assignments} WHERE id = ?", values)
 
-    def create_note_job(self, payload: Any) -> str:
+    def create_note_job(self, payload: Any, *, max_active_jobs: int) -> str | None:
         job_id = f"notejob_{uuid4().hex}"
         with self._connection() as connection:
-            connection.execute(
+            cursor = connection.execute(
                 "INSERT INTO note_jobs (id, title, subject, module_ids, depth, status, stage) "
-                "VALUES (?, ?, ?, ?, ?, 'queued', 'queued')",
-                (job_id, payload.title, payload.subject, json.dumps(payload.module_ids), payload.depth),
+                "SELECT ?, ?, ?, ?, ?, 'queued', 'queued' "
+                "WHERE (SELECT COUNT(*) FROM note_jobs WHERE status IN ('queued', 'running')) < ?",
+                (job_id, payload.title, payload.subject, json.dumps(payload.module_ids), payload.depth, max_active_jobs),
             )
-        return job_id
+        return job_id if cursor.rowcount else None
 
     def get_note_job(self, job_id: str) -> dict[str, Any] | None:
         with self._connection() as connection:

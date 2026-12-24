@@ -17,6 +17,8 @@ class Settings:
     initialize_course_memory: bool = True
     start_generation_worker: bool = True
     environment: str = "development"
+    max_active_jobs: int = 3
+    chat_requests_per_minute: int = 20
 
     @property
     def resolved_course_memory_directory(self) -> Path:
@@ -53,6 +55,8 @@ class Settings:
                 "ANDYHUB_START_GENERATION_WORKER", True
             ),
             environment=os.environ.get("ANDYHUB_ENVIRONMENT", "development"),
+            max_active_jobs=int(os.environ.get("ANDYHUB_MAX_ACTIVE_JOBS", 3)),
+            chat_requests_per_minute=int(os.environ.get("ANDYHUB_CHAT_REQUESTS_PER_MINUTE", 20)),
         )
 
 
