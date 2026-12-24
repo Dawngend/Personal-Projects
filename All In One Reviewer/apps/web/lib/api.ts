@@ -105,13 +105,13 @@ export const api = {
     ),
   getNoteGeneration: (jobId: string) =>
     request(`/note-jobs/${jobId}`, undefined, (body) => NoteJobSchema.parse(body)),
-  startSession: (deckId: number, mode: SessionMode) =>
+  startSession: (deckId: number, mode: SessionMode, fromSessionId?: string) =>
     request(
       "/quiz-sessions",
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ deckId, mode }),
+        body: JSON.stringify({ deckId, mode, fromSessionId }),
       },
       (body) => QuizSessionSchema.parse(body),
     ),

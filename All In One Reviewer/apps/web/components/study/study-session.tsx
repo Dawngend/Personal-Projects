@@ -21,8 +21,12 @@ const typeMeta = {
   enumeration: ["02", "Enumeration"],
   problem: ["03", "Problem"],
 } as const;
-const draftKey = (sessionId: string, cardId: number, field: "answer" | "scratch") =>
-  `andyhub:study:${sessionId}:${cardId}:${field}`;
+const draftKey = (
+  sessionId: string,
+  currentIndex: number,
+  cardId: number,
+  field: "answer" | "scratch",
+) => `andyhub:study:${sessionId}:${currentIndex}:${cardId}:${field}`;
 
 function SessionProgress({
   card,
@@ -204,7 +208,7 @@ export function MultipleChoiceQuestion({
   pending: boolean;
 }) {
   useEffect(() => {
-    if (resolved) return;
+    if (pending || resolved) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (!isPlainKeypress(event)) return;
       const index = Number(event.key) - 1;
@@ -219,7 +223,7 @@ export function MultipleChoiceQuestion({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [card.options, disabledChoices, resolved, onSelect]);
+  }, [card.options, disabledChoices, pending, resolved, onSelect]);
   return (
     <div className={styles.choices} role="radiogroup" aria-label="Answer choices">
       {card.options.map((option, index) => {
@@ -251,9 +255,11 @@ export function MultipleChoiceQuestion({
         );
       })}
       <p className={styles.shortcut}>
-        {resolved
-          ? "Press Enter for the next question."
-          : `Use 1–${card.options.length} to choose. Incorrect choices disable; choose another to retry.`}
+        {pending
+          ? "Checking…"
+          : resolved
+            ? "Press Enter for the next question."
+            : `Use 1–${card.options.length} to choose. Incorrect choices disable; choose another to retry.`}
       </p>
     </div>
   );
@@ -290,7 +296,7 @@ function EnumerationQuestion({
         rows={8}
       />
       <button type="button" onClick={onCheck} disabled={pending || resolved || !value.trim()}>
-        Check answer
+        {pending ? "Checking…" : "Check answer"}
       </button>
     </div>
   );
@@ -305,6 +311,7 @@ function ProblemQuestion({
   onCheck,
   onReveal,
   pending,
+  revealing,
   resolved,
 }: {
   card: Extract<QuizCard, { type: "problem" }>;
@@ -315,8 +322,11 @@ function ProblemQuestion({
   onCheck: () => void;
   onReveal: () => void;
   pending: boolean;
+  revealing: boolean;
   resolved: boolean;
 }) {
+  const locked = pending || revealing || resolved;
+  const checkDisabled = locked || !value.trim();
   return (
     <div className={styles.answerArea}>
       <p className={styles.expected}>
@@ -330,6 +340,12 @@ function ProblemQuestion({
         id="problem-answer"
         value={value}
         onChange={(event) => onValueChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || event.repeat || event.nativeEvent.isComposing || checkDisabled)
+            return;
+          event.preventDefault();
+          onCheck();
+        }}
         placeholder="e.g. 24 or x = 3"
       />
       <div className={styles.scratch}>
@@ -345,15 +361,10 @@ function ProblemQuestion({
         />
       </div>
       <div className={styles.problemActions}>
-        <button type="button" onClick={onCheck} disabled={pending || resolved || !value.trim()}>
-          Check answer
+        <button type="button" onClick={onCheck} disabled={checkDisabled}>
+          {pending ? "Checking…" : "Check answer"}
         </button>
-        <button
-          type="button"
-          className={styles.reveal}
-          onClick={onReveal}
-          disabled={pending || resolved}
-        >
+        <button type="button" className={styles.reveal} onClick={onReveal} disabled={locked}>
           Reveal worked solution
         </button>
       </div>
@@ -389,7 +400,8 @@ function SessionSummary({ sessionId, deckId }: { sessionId: string; deckId: numb
     queryFn: () => api.getSessionSummary(sessionId),
   });
   const restart = useMutation({
-    mutationFn: (mode: "all" | "missed") => api.startSession(deckId, mode),
+    mutationFn: (mode: "all" | "missed") =>
+      api.startSession(deckId, mode, mode === "missed" ? sessionId : undefined),
     onSuccess: (session) => router.push(`/study/${session.id}`),
   });
   if (summary.isLoading)
@@ -410,8 +422,9 @@ function SessionSummary({ sessionId, deckId }: { sessionId: string; deckId: numb
       <p className="eyebrow">Session complete</p>
       <h1>Trace recorded.</h1>
       <p>
-        {data.correct} independently correct out of {data.totalQuestions} cards; {data.attempted}{" "}
-        cards received an answer or reveal event.
+        {data.firstTryCorrect !== undefined && data.uniqueCards !== undefined
+          ? `${data.firstTryCorrect} of ${data.uniqueCards} cards right the first time`
+          : `${data.correct} of ${data.attempted} cards answered correctly without a reveal`}
       </p>
       <dl>
         <div>
@@ -497,23 +510,21 @@ function StudyCard({
   card: QuizCard;
 }) {
   const queryClient = useQueryClient();
-  const [answer, setAnswer] = useState(
-    () => sessionStorage.getItem(draftKey(sessionId, card.id, "answer")) ?? "",
-  );
-  const [scratch, setScratch] = useState(
-    () => sessionStorage.getItem(draftKey(sessionId, card.id, "scratch")) ?? "",
-  );
+  const answerKey = draftKey(sessionId, data.currentIndex, card.id, "answer");
+  const scratchKey = draftKey(sessionId, data.currentIndex, card.id, "scratch");
+  const [answer, setAnswer] = useState(() => sessionStorage.getItem(answerKey) ?? "");
+  const [scratch, setScratch] = useState(() => sessionStorage.getItem(scratchKey) ?? "");
   const [grade, setGrade] = useState<GradeResult | null>(null);
   const [reveal, setReveal] = useState<RevealResult | null>(null);
   const [missedChoices, setMissedChoices] = useState<string[]>([]);
   const [correctChoice, setCorrectChoice] = useState<string | null>(null);
   const saveAnswer = (value: string) => {
     setAnswer(value);
-    sessionStorage.setItem(draftKey(sessionId, card.id, "answer"), value);
+    sessionStorage.setItem(answerKey, value);
   };
   const saveScratch = (value: string) => {
     setScratch(value);
-    sessionStorage.setItem(draftKey(sessionId, card.id, "scratch"), value);
+    sessionStorage.setItem(scratchKey, value);
   };
   const submit = useMutation({
     mutationFn: (value: string) => api.submitAnswer(sessionId, card.id, { type: card.type, value }),
@@ -613,7 +624,8 @@ function StudyCard({
               onScratchChange={saveScratch}
               onCheck={() => submit.mutate(answer)}
               onReveal={() => revealSolution.mutate()}
-              pending={submit.isPending || revealSolution.isPending}
+              pending={submit.isPending}
+              revealing={revealSolution.isPending}
               resolved={resolved}
             />
           )}

@@ -238,6 +238,8 @@ export const SessionSummarySchema = z
     totalQuestions: z.number().int().nonnegative(),
     attempted: z.number().int().nonnegative(),
     correct: z.number().int().nonnegative(),
+    uniqueCards: z.number().int().nonnegative().optional(),
+    firstTryCorrect: z.number().int().nonnegative().optional(),
     missedCardIds: z.array(z.number().int()),
     revealedCardIds: z.array(z.number().int()),
     // Absent on older APIs, which only send the ids above.

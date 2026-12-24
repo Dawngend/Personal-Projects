@@ -30,7 +30,15 @@ from generator import (
     prepare_custom_deck,
     validate_generated_cards,
 )
-from grading import decode_card_options, grade_enumeration, grade_problem_answer, problem_payload
+from grading import (
+    accepted_answers,
+    decode_card_options,
+    grade_enumeration_result,
+    grade_problem_answer,
+    is_code_blank,
+    needed_item_count,
+    problem_payload,
+)
 from repositories import Card, CardRepository, Deck, DeckRepository
 
 from . import study
@@ -111,6 +119,14 @@ def _attempt_resolved(attempt: dict | None) -> bool:
     ))
 
 
+def _extra_or_order_feedback(unmatched_entries: list[str]) -> str:
+    if not unmatched_entries:
+        return "Right items, but not in the order asked."
+    if len(unmatched_entries) == 1:
+        return f"One answer does not belong: {unmatched_entries[0]}."
+    return f"{len(unmatched_entries)} answers do not belong: {', '.join(unmatched_entries)}."
+
+
 def safe_card(card: Card) -> QuizCard:
     if card.card_type == "multiple_choice":
         options = decode_card_options(card.options)
@@ -119,7 +135,8 @@ def safe_card(card: Card) -> QuizCard:
         items = decode_card_options(card.options)
         if not isinstance(items, list):
             items = decode_card_options(card.correct_answer)
-        return EnumerationCard(id=card.id, type="enumeration", question=card.question, expected_count=len(items) if isinstance(items, list) else 0)
+        items = items if isinstance(items, list) else []
+        return EnumerationCard(id=card.id, type="enumeration", question=card.question, expected_count=needed_item_count(items, card.question))
     if card.card_type == "problem":
         return ProblemCard(id=card.id, type="problem", question=card.question, answer_format_hint="Final answer (scalar/text auto-grading)")
     raise HTTPException(status_code=500, detail={"code": "unsupported_card", "message": "Stored card type is unsupported"})
@@ -689,20 +706,36 @@ class QuizService:
         self.decks = DeckRepository(database_path)
         self.cards = CardRepository(database_path)
 
-    def create(self, deck_id: int, mode: str) -> QuizSession:
+    def create(self, deck_id: int, mode: str, from_session_id: str | None = None) -> QuizSession:
         deck = self.decks.get(deck_id)
         if not deck:
             raise _not_found("Deck")
-        cards = self.cards.list_for_deck(deck_id)
-        if mode == "missed":
-            cards = [card for card in cards if card.last_result == "wrong"]
-        elif mode == "due":
-            today = study.today().isoformat()
-            cards = [card for card in cards if card.srs_box > 0 and card.srs_due is not None and card.srs_due <= today]
-        random.SystemRandom().shuffle(cards)
-        if not cards:
-            raise HTTPException(status_code=422, detail={"code": "empty_session", "message": "No cards match this quiz mode"})
-        return self._view(self.repository.create_session(deck_id, mode, [card.id for card in cards]))
+        if mode == "missed" and from_session_id is not None:
+            source = self.repository.get_session(from_session_id)
+            if not source:
+                raise _not_found("Quiz session")
+            if source["deck_id"] != deck_id:
+                raise HTTPException(
+                    status_code=422,
+                    detail={"code": "deck_mismatch", "message": "The quiz session belongs to another deck"},
+                )
+            card_ids = self.repository.missed_card_ids(from_session_id, deck_id)
+        else:
+            cards = self.cards.list_for_deck(deck_id)
+            if mode == "missed":
+                card_ids = [card.id for card in cards if card.last_result == "wrong"]
+            elif mode == "due":
+                today = study.today().isoformat()
+                card_ids = [card.id for card in cards if card.srs_box > 0 and card.srs_due is not None and card.srs_due <= today]
+            else:
+                card_ids = [card.id for card in cards]
+        random.SystemRandom().shuffle(card_ids)
+        if not card_ids:
+            message = "No cards match this quiz mode"
+            if mode == "due":
+                message = "Nothing is due in this deck today. Use Start all to study every card."
+            raise HTTPException(status_code=422, detail={"code": "empty_session", "message": message})
+        return self._view(self.repository.create_session(deck_id, mode, card_ids))
 
     def get(self, session_id: str) -> QuizSession:
         return self._view(session_id)
@@ -716,17 +749,27 @@ class QuizService:
         expected_answer: str | None = None
         steps: list[str] | None = None
         matched_tier: str | None = None
+        retry_feedback = "Not correct yet; try again or reveal the worked solution."
         if card.card_type == "multiple_choice":
             correct = value == card.correct_answer
         elif card.card_type == "enumeration":
             expected = decode_card_options(card.options)
             if not isinstance(expected, list):
                 expected = decode_card_options(card.correct_answer)
-            caught, missed = grade_enumeration(value, expected if isinstance(expected, list) else [])
-            correct = bool(expected) and not missed
+            result = grade_enumeration_result(value, expected if isinstance(expected, list) else [], card.question)
+            correct = result.correct
+            caught = result.caught
+            # "Name two" is complete with two items, so nothing is missing then.
+            missed = [] if result.enough else result.missed
+            if result.enough:
+                retry_feedback = _extra_or_order_feedback(result.unmatched_entries)
         else:
-            expected_answer, steps = problem_payload(decode_card_options(card.options), card.correct_answer)
-            outcome = grade_problem_answer(value, expected_answer)
+            options = decode_card_options(card.options)
+            expected_answer, steps = problem_payload(options, card.correct_answer)
+            for key in [expected_answer, *accepted_answers(options)]:
+                outcome = grade_problem_answer(value, key, case_sensitive=is_code_blank(card.question, key))
+                if outcome.matched:
+                    break
             # Keep a real bool for storage and the response; the tier travels
             # alongside it rather than inside it.
             correct = outcome.matched
@@ -739,7 +782,7 @@ class QuizService:
         elif complete:
             feedback = "This card is already resolved; your earlier result stands."
         else:
-            feedback = "Not correct yet; try again or reveal the worked solution."
+            feedback = retry_feedback
         return GradeResult(
             correct=correct, complete=complete, feedback=feedback,
             caught_items=caught, missed_items=missed, expected_answer=expected_answer, solution_steps=steps if correct else None,
@@ -768,11 +811,15 @@ class QuizService:
 
     def summary(self, session_id: str) -> SessionSummary:
         data = self.repository.summary(session_id)
+        card_order = json.loads(data["session"]["card_order"])
         attempts = data["attempts"]
         missed_ids = [item["card_id"] for item in attempts if item["wrong_count"] > 0]
         return SessionSummary(
-            total_questions=len(json.loads(data["session"]["card_order"])), attempted=len(attempts),
+            total_questions=len(card_order),
+            attempted=len(attempts),
             correct=sum(item["status"] == "correct" and not item["revealed"] for item in attempts),
+            unique_cards=len(set(card_order)),
+            first_try_correct=sum(item["wrong_count"] == 0 and not item["revealed"] for item in attempts),
             missed_card_ids=missed_ids,
             missed_cards=[
                 MissedCard(id=item["card_id"], prompt=item["prompt"])
@@ -807,6 +854,8 @@ class QuizService:
             card = self.cards.get(order[session["current_index"]])
             if card:
                 current = safe_card(card)
+                if isinstance(current, MultipleChoiceCard):
+                    random.Random(f"{session_id}:{card.id}").shuffle(current.options)
         # A future entry is a queued return only if its card has already appeared.
         seen = set(order[:session["current_index"] + 1])
         requeued = sum(card_id in seen for card_id in order[session["current_index"] + 1:])

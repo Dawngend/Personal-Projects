@@ -74,6 +74,9 @@ export function DeckDetail({ deckId }: { deckId: number }) {
       </main>
     );
   const data = deck.data;
+  const { progress } = data;
+  const noDue = progress?.due === 0;
+  const caughtUp = noDue && progress.new <= 0;
   const notesHref = data.moduleRefs?.length
     ? `/notes/new?${new URLSearchParams({
         moduleIds: data.moduleRefs.map((module) => module.id).join(","),
@@ -109,11 +112,15 @@ export function DeckDetail({ deckId }: { deckId: number }) {
             Session order, attempts, and progress are stored by the API, so reopening this session
             resumes the same card.
           </p>
-          {data.progress && <ProgressBar progress={data.progress} />}
+          {progress && <ProgressBar progress={progress} />}
         </div>
         <div className={styles.actionButtons}>
-          <button type="button" onClick={() => start.mutate("due")} disabled={start.isPending}>
-            Start due →
+          <button
+            type="button"
+            onClick={() => start.mutate(noDue ? "all" : "due")}
+            disabled={start.isPending || caughtUp}
+          >
+            {caughtUp ? "Nothing due today" : noDue ? "Start new cards →" : "Start due →"}
           </button>
           <button
             type="button"
