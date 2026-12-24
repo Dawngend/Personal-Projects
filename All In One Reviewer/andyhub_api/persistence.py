@@ -246,14 +246,14 @@ class ApiRepository:
         with self._connection() as connection:
             connection.execute(f"UPDATE generation_jobs SET {assignments} WHERE id = ?", values)
 
-    def create_note_job(self, payload: Any, *, max_active_jobs: int) -> str | None:
+    def create_note_job(self, payload: Any, *, max_active_jobs: int | None = None) -> str | None:
         job_id = f"notejob_{uuid4().hex}"
         with self._connection() as connection:
             cursor = connection.execute(
                 "INSERT INTO note_jobs (id, title, subject, module_ids, depth, status, stage) "
                 "SELECT ?, ?, ?, ?, ?, 'queued', 'queued' "
-                "WHERE (SELECT COUNT(*) FROM note_jobs WHERE status IN ('queued', 'running')) < ?",
-                (job_id, payload.title, payload.subject, json.dumps(payload.module_ids), payload.depth, max_active_jobs),
+                "WHERE ? IS NULL OR (SELECT COUNT(*) FROM note_jobs WHERE status IN ('queued', 'running')) < ?",
+                (job_id, payload.title, payload.subject, json.dumps(payload.module_ids), payload.depth, max_active_jobs, max_active_jobs),
             )
         return job_id if cursor.rowcount else None
 
