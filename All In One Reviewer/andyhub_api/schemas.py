@@ -326,6 +326,8 @@ class SessionSummary(ApiModel):
     total_questions: int
     attempted: int
     correct: int
+    unique_cards: int
+    first_try_correct: int
     missed_card_ids: list[int]
     revealed_card_ids: list[int]
     complete: bool

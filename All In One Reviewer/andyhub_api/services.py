@@ -784,11 +784,15 @@ class QuizService:
 
     def summary(self, session_id: str) -> SessionSummary:
         data = self.repository.summary(session_id)
+        card_order = json.loads(data["session"]["card_order"])
         attempts = data["attempts"]
         missed_ids = [item["card_id"] for item in attempts if item["wrong_count"] > 0]
         return SessionSummary(
-            total_questions=len(json.loads(data["session"]["card_order"])), attempted=len(attempts),
+            total_questions=len(card_order),
+            attempted=len(attempts),
             correct=sum(item["status"] == "correct" and not item["revealed"] for item in attempts),
+            unique_cards=len(set(card_order)),
+            first_try_correct=sum(item["wrong_count"] == 0 and not item["revealed"] for item in attempts),
             missed_card_ids=missed_ids,
             missed_cards=[
                 MissedCard(id=item["card_id"], prompt=item["prompt"])

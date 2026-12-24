@@ -159,6 +159,26 @@ def test_wrong_card_waits_behind_future_cards_and_first_try_return_schedules(api
     assert summary["revealedCardIds"] == []
 
 
+def test_summary_counts_unique_cards_and_first_try_answers(api):
+    client, settings = api
+    deck, _ = make_deck(settings, count=4)
+    session = start(client, deck.id)
+    for _ in range(2):
+        assert answer(client, session, "3")["correct"] is False
+        assert answer(client, session)["correct"] is True
+        session = advance(client, session)
+    for _ in range(4):
+        assert answer(client, session)["correct"] is True
+        session = advance(client, session)
+
+    summary = client.get(f"/api/v1/quiz-sessions/{session['id']}/summary").json()
+    assert summary["complete"] is True
+    assert summary["totalQuestions"] == 6
+    assert summary["correct"] == 4
+    assert summary["uniqueCards"] == 4
+    assert summary["firstTryCorrect"] == 2
+
+
 def test_a_card_keeps_returning_after_each_missed_pass(api):
     client, settings = api
     deck, cards = make_deck(settings)
@@ -337,6 +357,7 @@ def test_reveal_resets_and_requeues_once_and_summary_retains_unique_prompts(api,
     assert advance(client, session)["complete"] is True
     summary = client.get(f"/api/v1/quiz-sessions/{session['id']}/summary").json()
     assert summary["totalQuestions"] == 4
+    assert summary["firstTryCorrect"] == 0
     assert {item["id"]: item["prompt"] for item in summary["missedCards"]} == {first_id: first_prompt, second_id: second_prompt}
     assert len(summary["missedCards"]) == 2
     assert set(summary["missedCardIds"]) == {first_id, second_id}

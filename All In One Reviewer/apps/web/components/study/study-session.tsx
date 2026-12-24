@@ -422,8 +422,9 @@ function SessionSummary({ sessionId, deckId }: { sessionId: string; deckId: numb
       <p className="eyebrow">Session complete</p>
       <h1>Trace recorded.</h1>
       <p>
-        {data.correct} independently correct out of {data.totalQuestions} cards; {data.attempted}{" "}
-        cards received an answer or reveal event.
+        {data.firstTryCorrect !== undefined && data.uniqueCards !== undefined
+          ? `${data.firstTryCorrect} of ${data.uniqueCards} cards right the first time`
+          : `${data.correct} of ${data.attempted} cards answered correctly without a reveal`}
       </p>
       <dl>
         <div>
