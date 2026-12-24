@@ -399,6 +399,11 @@ def _is_safe_symbolic_input(value: str) -> bool:
 
 
 def _symbolic_size(expr: Any) -> int:
+    from sympy import Basic
+
+    if not isinstance(expr, Basic):
+        raise ValueError("Expected a symbolic expression")
+
     # Count a compound power as repeated factors without expanding it.
     if expr.is_Pow and expr.exp.is_Integer and not expr.base.is_Atom:
         return 2 + max(1, abs(int(expr.exp))) * _symbolic_size(expr.base)

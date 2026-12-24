@@ -127,6 +127,14 @@ def test_quiz_rejects_heavy_symbolic_answers_promptly(client, answer, expected):
     assert response.json()["correct"] is False
 
 
+def test_quiz_rejects_nested_symbolic_tuple(client):
+    url, card_id = _start_quiz(client, NewCard("problem", "Solve", "((x, y), z+0)"))
+    answer = {"type": "problem", "value": "((x, y), z)"}
+    response = client.post(url, json={"cardId": card_id, "answer": answer})
+    assert response.status_code == 200, response.text
+    assert response.json()["correct"] is False
+
+
 @pytest.mark.parametrize(
     ("answer", "expected", "tier"),
     [
