@@ -1,32 +1,47 @@
-"""Offline regressions for safe symbolic grading and quiz answer validation."""
+"""Offline regressions for quiz answer and module upload security."""
 
 from __future__ import annotations
 
 import builtins
+from io import BytesIO
 from time import perf_counter
 from unittest.mock import Mock
+from zipfile import ZipFile, ZipInfo
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
+from pptx import Presentation
 
 from andyhub_api.main import create_app
 from andyhub_api.settings import Settings
+from extractor import extract_text_from_pptx
 from grading import _symbolic_equivalent, grade_problem_answer
 from repositories import DeckRepository, NewCard
 
 
+PDF = "application/pdf"
+PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+
+
 @pytest.fixture
-def client(tmp_path):
+def max_upload_bytes():
+    return Settings.max_upload_bytes
+
+
+@pytest.fixture
+def client(tmp_path, max_upload_bytes):
     settings = Settings(
         database_path=tmp_path / "reviewer.db",
         uploads_directory=tmp_path / "uploads",
         extraction_cache_directory=tmp_path / "cache",
+        max_upload_bytes=max_upload_bytes,
         initialize_course_memory=False,
         start_generation_worker=False,
     )
     app = create_app(
         settings,
-        dependencies_factory=Mock(side_effect=AssertionError("Quiz tests must not start generation")),
+        dependencies_factory=Mock(side_effect=AssertionError("Security tests must not start generation")),
     )
     with TestClient(app) as client:
         yield client
@@ -134,3 +149,102 @@ def test_quiz_answer_length_limit(client, card):
     response = client.post(url, json={"cardId": card_id, "answer": answer})
     assert response.status_code == 422, response.text
     assert response.json()["error"]["code"] == "validation_error"
+
+
+def _upload(client, name, content, media_type):
+    return client.post("/api/v1/modules", files={"files": (name, content, media_type)})
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "media_type", "code"),
+    [
+        ("notes.pdf", b"<html>Not a PDF</html>", PDF, "unsupported_file"),
+        ("notes.exe", b"not a document", "application/octet-stream", "unsupported_file"),
+        ("notes.pdf", b"%PDF-1.4\nnotes", "text/html", "unsupported_media_type"),
+        ("notes.pptx", b"not a ZIP", PPTX, "unsupported_file"),
+        ("notes.pdf", b" " * 1024 + b"%PDF-1.4\nnotes", PDF, "unsupported_file"),
+    ],
+)
+def test_rejected_upload_leaves_no_files(client, name, content, media_type, code):
+    response = _upload(client, name, content, media_type)
+    assert response.status_code == 415, response.text
+    assert response.json()["error"]["code"] == code
+    assert not list(client.app.state.settings.uploads_directory.iterdir())
+
+
+@pytest.mark.parametrize("max_upload_bytes", [1024])
+def test_upload_size_limit_leaves_no_files(client):
+    response = _upload(client, "notes.pdf", b"%PDF-" + b"x" * 1020, PDF)
+    assert response.status_code == 413, response.text
+    assert response.json()["error"]["code"] == "upload_too_large"
+    assert not list(client.app.state.settings.uploads_directory.iterdir())
+
+
+@pytest.mark.parametrize("prefix_length", [0, 1019])
+def test_upload_accepts_pdf_header_in_first_1024_bytes(client, prefix_length):
+    content = b" " * prefix_length + b"%PDF-1.4\nnotes"
+    response = _upload(client, "notes.pdf", content, PDF)
+    assert response.status_code == 201, response.text
+    stored_file, = client.app.state.settings.uploads_directory.iterdir()
+    assert stored_file.read_bytes() == content
+
+
+@pytest.mark.parametrize("entry_name", ["[Content_Types].xml", "ppt/presentation.xml"])
+def test_upload_rejects_zip_missing_pptx_entry(client, entry_name):
+    content = BytesIO()
+    with ZipFile(content, "w") as archive:
+        archive.writestr(entry_name, b"")
+
+    response = _upload(client, "notes.pptx", content.getvalue(), PPTX)
+    assert response.status_code == 415, response.text
+    assert response.json()["error"]["code"] == "unsupported_file"
+    assert not list(client.app.state.settings.uploads_directory.iterdir())
+
+
+@pytest.mark.parametrize(("entry_count", "status_code"), [(2, 201), (10_000, 201), (10_001, 415)])
+def test_upload_limits_pptx_entry_count(client, entry_count, status_code):
+    content = BytesIO()
+    with ZipFile(content, "w") as archive:
+        archive.writestr("[Content_Types].xml", b"")
+        for index in range(entry_count - 1):
+            archive.writestr(f"ppt/{index}.xml", b"")
+
+    response = _upload(client, "notes.pptx", content.getvalue(), PPTX)
+    assert response.status_code == status_code, response.text
+    if status_code == 415:
+        assert response.json()["error"]["code"] == "unsupported_file"
+        assert not list(client.app.state.settings.uploads_directory.iterdir())
+
+
+def test_upload_limits_total_uncompressed_pptx_size(client):
+    content = BytesIO()
+    with ZipFile(content, "w") as archive:
+        for name in ("[Content_Types].xml", "ppt/presentation.xml"):
+            entry = ZipInfo(name)
+            archive.writestr(entry, b"")
+            # Set the size in the central directory without writing a large payload.
+            entry.file_size = 100 * 1024 * 1024 + 1
+
+    response = _upload(client, "notes.pptx", content.getvalue(), PPTX)
+    assert response.status_code == 415, response.text
+    assert response.json()["error"]["code"] == "unsupported_file"
+    assert not list(client.app.state.settings.uploads_directory.iterdir())
+
+
+def test_extract_pptx_skips_tiff_and_keeps_slide_text(tmp_path, monkeypatch):
+    ocr = Mock()
+    monkeypatch.setattr("extractor.pytesseract.image_to_string", ocr)
+    picture = BytesIO()
+    Image.new("RGB", (2, 2)).save(picture, format="TIFF")
+    picture.seek(0)
+    presentation = Presentation()
+    slide = presentation.slides.add_slide(presentation.slide_layouts[5])
+    slide.shapes.title.text = "Text beside a TIFF"
+    slide.shapes.add_picture(picture, 0, 0)
+    source = tmp_path / "notes.pptx"
+    presentation.save(source)
+
+    text = extract_text_from_pptx(source, tmp_path / "cache.txt")
+
+    assert "Text beside a TIFF" in text
+    ocr.assert_not_called()

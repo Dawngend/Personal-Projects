@@ -80,7 +80,7 @@ class GeneratedNotesTests(unittest.TestCase):
     def _upload(self) -> dict:
         response = self.client.post(
             "/api/v1/modules",
-            files=[("files", ("Linear Algebra.pdf", b"module source", "application/pdf"))],
+            files=[("files", ("Linear Algebra.pdf", b"%PDF-1.4\nmodule source", "application/pdf"))],
         )
         self.assertEqual(response.status_code, 201, response.text)
         return response.json()["items"][0]

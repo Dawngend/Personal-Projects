@@ -12,6 +12,7 @@ import threading
 import time
 from typing import Callable
 from uuid import uuid4
+from zipfile import BadZipFile, ZipFile
 
 from fastapi import HTTPException, UploadFile
 from pydantic import ValidationError
@@ -81,6 +82,25 @@ LOGGER = logging.getLogger("andyhub.jobs")
 
 def _not_found(kind: str) -> HTTPException:
     return HTTPException(status_code=404, detail={"code": "not_found", "message": f"{kind} was not found"})
+
+
+def _valid_upload_content(path: Path, extension: str) -> bool:
+    if extension == ".pdf":
+        with path.open("rb") as source:
+            return b"%PDF-" in source.read(1024)
+
+    try:
+        with ZipFile(path) as archive:
+            entries = archive.infolist()
+            if len(entries) > 10_000:
+                return False
+            archive.getinfo("[Content_Types].xml")
+            return (
+                any(entry.filename.startswith("ppt/") for entry in entries)
+                and sum(entry.file_size for entry in entries) <= 200 * 1024 * 1024
+            )
+    except (BadZipFile, KeyError, NotImplementedError, UnicodeDecodeError):
+        return False
 
 
 def _attempt_resolved(attempt: dict | None) -> bool:
@@ -192,6 +212,8 @@ class ModuleService:
                         raise HTTPException(status_code=413, detail={"code": "upload_too_large", "message": "Upload exceeds the configured size limit"})
                     digest.update(block)
                     target.write(block)
+            if not _valid_upload_content(staging, extension):
+                raise HTTPException(status_code=415, detail={"code": "unsupported_file", "message": "Upload is not a supported PDF or PPTX"})
             content_hash = f"sha256:{digest.hexdigest()}"
             duplicate = self.repository.get_module_by_hash(content_hash)
             if duplicate:
