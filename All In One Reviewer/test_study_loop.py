@@ -239,6 +239,30 @@ def test_first_try_correct_uses_capped_leitner_intervals(api, initial_box, expec
     assert advance(client, session)["complete"] is True
 
 
+@pytest.mark.parametrize(
+    "days_until_due,last_result,expected_box,expected_days",
+    [
+        (4, "correct", 3, 4),
+        (4, "wrong", 4, 14),
+        (0, "correct", 4, 14),
+        (-1, "correct", 4, 14),
+    ],
+)
+def test_correct_answer_skips_promotion_only_for_early_repeat(
+    api, days_until_due, last_result, expected_box, expected_days
+):
+    client, settings = api
+    deck, cards = make_deck(settings)
+    card_id = cards[0].id
+    due = TODAY + timedelta(days=days_until_due)
+    set_state(settings, card_id, 3, due.isoformat(), last_result)
+
+    session = start(client, deck.id, "all")
+    assert answer(client, session)["correct"] is True
+    expected_due = TODAY + timedelta(days=expected_days)
+    assert state(settings, card_id) == (expected_box, expected_due.isoformat(), "correct")
+
+
 @pytest.mark.parametrize("initial_box", [0, 3, 5])
 @pytest.mark.parametrize("card_type,correct_value", [("multiple_choice", "4"), ("enumeration", "closure, identity"), ("problem", "4")])
 def test_wrong_resets_box_and_in_card_correction_does_not_schedule(api, initial_box, card_type, correct_value):
