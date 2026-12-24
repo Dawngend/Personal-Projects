@@ -807,6 +807,8 @@ class QuizService:
             card = self.cards.get(order[session["current_index"]])
             if card:
                 current = safe_card(card)
+                if isinstance(current, MultipleChoiceCard):
+                    random.Random(f"{session_id}:{card.id}").shuffle(current.options)
         # A future entry is a queued return only if its card has already appeared.
         seen = set(order[:session["current_index"] + 1])
         requeued = sum(card_id in seen for card_id in order[session["current_index"] + 1:])

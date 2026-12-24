@@ -85,6 +85,30 @@ def state(settings, card_id):
         ).fetchone()
 
 
+def test_multiple_choice_options_shuffle_per_session(api):
+    client, settings = api
+    options = ["a", "b", "c", "d", "e", "f"]
+    deck = DeckRepository(settings.database_path).create_with_cards(
+        "Letters", "module.pdf", "English",
+        [NewCard("multiple_choice", "Which letter comes after b?", "c", options)],
+    )
+    session = start(client, deck.id)
+    url = f"/api/v1/quiz-sessions/{session['id']}"
+    for _ in range(2):
+        assert client.get(url).json()["card"]["options"] == session["card"]["options"]
+    assert answer(client, session, "c")["correct"] is True
+
+    orders = set()
+    for _ in range(20):
+        order = start(client, deck.id)["card"]["options"]
+        assert sorted(order) == options
+        orders.add(tuple(order))
+    assert len(orders) >= 2
+
+    preview = client.get(f"/api/v1/decks/{deck.id}?include=cards").json()
+    assert preview["cards"][0]["options"] == options
+
+
 def test_wrong_card_waits_behind_future_cards_and_first_try_return_schedules(api):
     client, settings = api
     deck, cards = make_deck(settings, count=3)
