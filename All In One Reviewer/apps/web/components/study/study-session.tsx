@@ -208,7 +208,7 @@ export function MultipleChoiceQuestion({
   pending: boolean;
 }) {
   useEffect(() => {
-    if (resolved) return;
+    if (pending || resolved) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (!isPlainKeypress(event)) return;
       const index = Number(event.key) - 1;
@@ -223,7 +223,7 @@ export function MultipleChoiceQuestion({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [card.options, disabledChoices, resolved, onSelect]);
+  }, [card.options, disabledChoices, pending, resolved, onSelect]);
   return (
     <div className={styles.choices} role="radiogroup" aria-label="Answer choices">
       {card.options.map((option, index) => {
@@ -255,9 +255,11 @@ export function MultipleChoiceQuestion({
         );
       })}
       <p className={styles.shortcut}>
-        {resolved
-          ? "Press Enter for the next question."
-          : `Use 1–${card.options.length} to choose. Incorrect choices disable; choose another to retry.`}
+        {pending
+          ? "Checking…"
+          : resolved
+            ? "Press Enter for the next question."
+            : `Use 1–${card.options.length} to choose. Incorrect choices disable; choose another to retry.`}
       </p>
     </div>
   );
@@ -294,7 +296,7 @@ function EnumerationQuestion({
         rows={8}
       />
       <button type="button" onClick={onCheck} disabled={pending || resolved || !value.trim()}>
-        Check answer
+        {pending ? "Checking…" : "Check answer"}
       </button>
     </div>
   );
@@ -309,6 +311,7 @@ function ProblemQuestion({
   onCheck,
   onReveal,
   pending,
+  revealing,
   resolved,
 }: {
   card: Extract<QuizCard, { type: "problem" }>;
@@ -319,8 +322,11 @@ function ProblemQuestion({
   onCheck: () => void;
   onReveal: () => void;
   pending: boolean;
+  revealing: boolean;
   resolved: boolean;
 }) {
+  const locked = pending || revealing || resolved;
+  const checkDisabled = locked || !value.trim();
   return (
     <div className={styles.answerArea}>
       <p className={styles.expected}>
@@ -334,6 +340,12 @@ function ProblemQuestion({
         id="problem-answer"
         value={value}
         onChange={(event) => onValueChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || event.repeat || event.nativeEvent.isComposing || checkDisabled)
+            return;
+          event.preventDefault();
+          onCheck();
+        }}
         placeholder="e.g. 24 or x = 3"
       />
       <div className={styles.scratch}>
@@ -349,15 +361,10 @@ function ProblemQuestion({
         />
       </div>
       <div className={styles.problemActions}>
-        <button type="button" onClick={onCheck} disabled={pending || resolved || !value.trim()}>
-          Check answer
+        <button type="button" onClick={onCheck} disabled={checkDisabled}>
+          {pending ? "Checking…" : "Check answer"}
         </button>
-        <button
-          type="button"
-          className={styles.reveal}
-          onClick={onReveal}
-          disabled={pending || resolved}
-        >
+        <button type="button" className={styles.reveal} onClick={onReveal} disabled={locked}>
           Reveal worked solution
         </button>
       </div>
@@ -616,7 +623,8 @@ function StudyCard({
               onScratchChange={saveScratch}
               onCheck={() => submit.mutate(answer)}
               onReveal={() => revealSolution.mutate()}
-              pending={submit.isPending || revealSolution.isPending}
+              pending={submit.isPending}
+              revealing={revealSolution.isPending}
               resolved={resolved}
             />
           )}
