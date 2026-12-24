@@ -258,17 +258,17 @@ class QuizSession(ApiModel):
 
 class MultipleChoiceAnswer(ApiModel):
     type: Literal["multiple_choice"]
-    value: str
+    value: str = Field(max_length=2000)
 
 
 class EnumerationAnswer(ApiModel):
     type: Literal["enumeration"]
-    value: str
+    value: str = Field(max_length=2000)
 
 
 class ProblemAnswer(ApiModel):
     type: Literal["problem"]
-    value: str
+    value: str = Field(max_length=2000)
 
 
 AnswerPayload = Annotated[
