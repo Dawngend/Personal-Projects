@@ -124,6 +124,7 @@
 .question {
   min-width: 0;
   padding: clamp(28px, 6vw, 78px);
+  overflow-wrap: anywhere;
 }
 .question > .math-prompt {
   margin: 11px 0 38px;
@@ -423,7 +424,7 @@
 }
 @media (max-width: 820px) {
   .studyGrid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .gutter {
     border-right: 0;
@@ -434,11 +435,8 @@
     margin-bottom: 14px;
   }
   .gutter ol {
-    grid-template-columns: repeat(3, minmax(130px, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     overflow-x: auto;
-  }
-  .gutter li {
-    min-width: 130px;
   }
   .gutter li small {
     display: none;
