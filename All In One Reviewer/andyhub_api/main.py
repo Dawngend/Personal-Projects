@@ -276,7 +276,7 @@ def create_app(
 
     @app.post("/api/v1/quiz-sessions", response_model=QuizSession)
     def create_quiz_session(request: QuizSessionRequest) -> QuizSession:
-        return quiz_service.create(request.deck_id, request.mode)
+        return quiz_service.create(request.deck_id, request.mode, request.from_session_id)
 
     @app.get("/api/v1/quiz-sessions/{session_id}", response_model=QuizSession)
     def get_quiz_session(session_id: str) -> QuizSession:

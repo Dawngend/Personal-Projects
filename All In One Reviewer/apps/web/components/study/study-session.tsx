@@ -393,7 +393,8 @@ function SessionSummary({ sessionId, deckId }: { sessionId: string; deckId: numb
     queryFn: () => api.getSessionSummary(sessionId),
   });
   const restart = useMutation({
-    mutationFn: (mode: "all" | "missed") => api.startSession(deckId, mode),
+    mutationFn: (mode: "all" | "missed") =>
+      api.startSession(deckId, mode, mode === "missed" ? sessionId : undefined),
     onSuccess: (session) => router.push(`/study/${session.id}`),
   });
   if (summary.isLoading)

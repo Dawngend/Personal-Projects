@@ -337,6 +337,41 @@ def test_missed_mode_uses_latest_result_not_lifetime_misses(api):
     assert empty.json()["error"]["code"] == "empty_session"
 
 
+def test_practice_missed_includes_a_miss_corrected_on_return(api):
+    client, settings = api
+    deck, _ = make_deck(settings, count=3)
+    session = start(client, deck.id)
+    missed_id = session["card"]["id"]
+    assert answer(client, session, "3")["correct"] is False
+    for _ in range(3):
+        assert answer(client, session)["correct"] is True
+        session = advance(client, session)
+    assert session["card"]["id"] == missed_id
+    assert answer(client, session)["correct"] is True
+    assert advance(client, session)["complete"] is True
+
+    request = {"deckId": deck.id, "mode": "missed"}
+    practice = client.post("/api/v1/quiz-sessions", json={**request, "fromSessionId": session["id"]})
+    assert practice.status_code == 200, practice.text
+    assert practice.json()["totalQuestions"] == 1
+    assert practice.json()["card"]["id"] == missed_id
+    assert client.post("/api/v1/quiz-sessions", json=request).status_code == 422
+
+
+def test_practice_missed_rejects_unknown_and_other_deck_sessions(api):
+    client, settings = api
+    deck, cards = make_deck(settings)
+    set_state(settings, cards[0].id, 1, "2026-12-05", "wrong")
+    other, _ = make_deck(settings, name="Other")
+    source = start(client, other.id)
+    request = {"deckId": deck.id, "mode": "missed"}
+    missing = client.post("/api/v1/quiz-sessions", json={**request, "fromSessionId": "unknown"})
+    assert missing.status_code == 404
+    mismatch = client.post("/api/v1/quiz-sessions", json={**request, "fromSessionId": source["id"]})
+    assert mismatch.status_code == 422
+    assert mismatch.json()["error"]["code"] == "deck_mismatch"
+
+
 @pytest.mark.parametrize("clear_in_return_pass", [False, True])
 def test_missed_selection_clears_only_after_a_first_try_correct(api, clear_in_return_pass):
     client, settings = api

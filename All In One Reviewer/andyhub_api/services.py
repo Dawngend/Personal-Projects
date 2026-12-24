@@ -689,20 +689,33 @@ class QuizService:
         self.decks = DeckRepository(database_path)
         self.cards = CardRepository(database_path)
 
-    def create(self, deck_id: int, mode: str) -> QuizSession:
+    def create(self, deck_id: int, mode: str, from_session_id: str | None = None) -> QuizSession:
         deck = self.decks.get(deck_id)
         if not deck:
             raise _not_found("Deck")
-        cards = self.cards.list_for_deck(deck_id)
-        if mode == "missed":
-            cards = [card for card in cards if card.last_result == "wrong"]
-        elif mode == "due":
-            today = study.today().isoformat()
-            cards = [card for card in cards if card.srs_box > 0 and card.srs_due is not None and card.srs_due <= today]
-        random.SystemRandom().shuffle(cards)
-        if not cards:
+        if mode == "missed" and from_session_id is not None:
+            source = self.repository.get_session(from_session_id)
+            if not source:
+                raise _not_found("Quiz session")
+            if source["deck_id"] != deck_id:
+                raise HTTPException(
+                    status_code=422,
+                    detail={"code": "deck_mismatch", "message": "The quiz session belongs to another deck"},
+                )
+            card_ids = self.repository.missed_card_ids(from_session_id, deck_id)
+        else:
+            cards = self.cards.list_for_deck(deck_id)
+            if mode == "missed":
+                card_ids = [card.id for card in cards if card.last_result == "wrong"]
+            elif mode == "due":
+                today = study.today().isoformat()
+                card_ids = [card.id for card in cards if card.srs_box > 0 and card.srs_due is not None and card.srs_due <= today]
+            else:
+                card_ids = [card.id for card in cards]
+        random.SystemRandom().shuffle(card_ids)
+        if not card_ids:
             raise HTTPException(status_code=422, detail={"code": "empty_session", "message": "No cards match this quiz mode"})
-        return self._view(self.repository.create_session(deck_id, mode, [card.id for card in cards]))
+        return self._view(self.repository.create_session(deck_id, mode, card_ids))
 
     def get(self, session_id: str) -> QuizSession:
         return self._view(session_id)

@@ -361,6 +361,15 @@ class ApiRepository:
             row = connection.execute("SELECT * FROM quiz_sessions WHERE id = ?", (session_id,)).fetchone()
         return dict(row) if row else None
 
+    def missed_card_ids(self, session_id: str, deck_id: int) -> list[int]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT a.card_id FROM quiz_attempts a JOIN cards c ON c.id = a.card_id "
+                "WHERE a.session_id = ? AND a.wrong_count > 0 AND c.deck_id = ?",
+                (session_id, deck_id),
+            )
+            return [row[0] for row in rows]
+
     def advance(self, session_id: str) -> dict[str, Any] | None:
         with self._connection() as connection:
             connection.row_factory = sqlite3.Row
