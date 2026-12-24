@@ -9,6 +9,7 @@ import type {
   GradeResult,
   MatchedTier,
   QuizCard,
+  QuizSession,
   RevealResult,
   SessionSummary as SessionSummaryData,
 } from "@/lib/contracts";
@@ -454,68 +455,11 @@ function SessionSummary({ sessionId, deckId }: { sessionId: string; deckId: numb
 }
 
 export function StudySession({ sessionId }: { sessionId: string }) {
-  const queryClient = useQueryClient();
   const session = useQuery({
     queryKey: ["session", sessionId],
     queryFn: () => api.getSession(sessionId),
     retry: false,
   });
-  const [answer, setAnswer] = useState("");
-  const [scratch, setScratch] = useState("");
-  const [grade, setGrade] = useState<GradeResult | null>(null);
-  const [reveal, setReveal] = useState<RevealResult | null>(null);
-  const [missedChoices, setMissedChoices] = useState<string[]>([]);
-  const [correctChoice, setCorrectChoice] = useState<string | null>(null);
-  const card = session.data?.card;
-  useEffect(() => {
-    if (!card) return;
-    setAnswer(sessionStorage.getItem(draftKey(sessionId, card.id, "answer")) ?? "");
-    setScratch(sessionStorage.getItem(draftKey(sessionId, card.id, "scratch")) ?? "");
-    setGrade(null);
-    setReveal(null);
-    setMissedChoices([]);
-    setCorrectChoice(null);
-    // currentIndex too: a requeued card can come straight back with the same id.
-  }, [sessionId, card?.id, session.data?.currentIndex]);
-  const saveAnswer = (value: string) => {
-    setAnswer(value);
-    if (card) sessionStorage.setItem(draftKey(sessionId, card.id, "answer"), value);
-  };
-  const saveScratch = (value: string) => {
-    setScratch(value);
-    if (card) sessionStorage.setItem(draftKey(sessionId, card.id, "scratch"), value);
-  };
-  const submit = useMutation({
-    mutationFn: (value: string) => {
-      if (!card) throw new Error("No current card.");
-      return api.submitAnswer(sessionId, card.id, { type: card.type, value });
-    },
-    onSuccess: setGrade,
-  });
-  const revealSolution = useMutation({
-    mutationFn: () => {
-      if (!card || card.type !== "problem") throw new Error("No problem card to reveal.");
-      return api.revealSolution(sessionId, card.id);
-    },
-    onSuccess: setReveal,
-  });
-  const advance = useMutation({
-    mutationFn: () => api.advanceSession(sessionId),
-    onSuccess: (next) => queryClient.setQueryData(["session", sessionId], next),
-  });
-  // No card (finished session) means nothing is resolved, so Enter is left alone on the summary.
-  const resolved = Boolean(card && (grade?.complete || reveal));
-  useEffect(() => {
-    if (!resolved || advance.isPending) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Enter" || event.repeat || !isPlainKeypress(event)) return;
-      // Also stops Enter from clicking a focused button a second time.
-      event.preventDefault();
-      advance.mutate();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [resolved, advance.isPending, advance.mutate]);
   if (session.isLoading) return <main className={styles.state}>Restoring your session…</main>;
   if (session.isError || !session.data)
     return (
@@ -529,8 +473,76 @@ export function StudySession({ sessionId }: { sessionId: string }) {
         <Link href="/">Return to workspace</Link>
       </main>
     );
-  if (session.data.complete || !card)
-    return <SessionSummary sessionId={sessionId} deckId={session.data.deck.id} />;
+  const { card, complete, currentIndex, deck } = session.data;
+  if (complete || !card) return <SessionSummary sessionId={sessionId} deckId={deck.id} />;
+
+  // A requeued card can come straight back with the same id.
+  return (
+    <StudyCard
+      key={`${sessionId}:${currentIndex}:${card.id}`}
+      sessionId={sessionId}
+      data={session.data}
+      card={card}
+    />
+  );
+}
+
+function StudyCard({
+  sessionId,
+  data,
+  card,
+}: {
+  sessionId: string;
+  data: QuizSession;
+  card: QuizCard;
+}) {
+  const queryClient = useQueryClient();
+  const [answer, setAnswer] = useState(
+    () => sessionStorage.getItem(draftKey(sessionId, card.id, "answer")) ?? "",
+  );
+  const [scratch, setScratch] = useState(
+    () => sessionStorage.getItem(draftKey(sessionId, card.id, "scratch")) ?? "",
+  );
+  const [grade, setGrade] = useState<GradeResult | null>(null);
+  const [reveal, setReveal] = useState<RevealResult | null>(null);
+  const [missedChoices, setMissedChoices] = useState<string[]>([]);
+  const [correctChoice, setCorrectChoice] = useState<string | null>(null);
+  const saveAnswer = (value: string) => {
+    setAnswer(value);
+    sessionStorage.setItem(draftKey(sessionId, card.id, "answer"), value);
+  };
+  const saveScratch = (value: string) => {
+    setScratch(value);
+    sessionStorage.setItem(draftKey(sessionId, card.id, "scratch"), value);
+  };
+  const submit = useMutation({
+    mutationFn: (value: string) => api.submitAnswer(sessionId, card.id, { type: card.type, value }),
+    onSuccess: setGrade,
+  });
+  const revealSolution = useMutation({
+    mutationFn: () => {
+      if (card.type !== "problem") throw new Error("No problem card to reveal.");
+      return api.revealSolution(sessionId, card.id);
+    },
+    onSuccess: setReveal,
+  });
+  const advance = useMutation({
+    mutationFn: () => api.advanceSession(sessionId),
+    onSuccess: (next) => queryClient.setQueryData(["session", sessionId], next),
+  });
+  const resolved = Boolean(grade?.complete || reveal);
+  const { mutate: advanceCard, isPending: advancing } = advance;
+  useEffect(() => {
+    if (!resolved || advancing) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Enter" || event.repeat || !isPlainKeypress(event)) return;
+      // Also stops Enter from clicking a focused button a second time.
+      event.preventDefault();
+      advanceCard();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [resolved, advancing, advanceCard]);
   const choose = (value: string) =>
     submit.mutate(value, {
       onSuccess: (result) => {
@@ -541,31 +553,29 @@ export function StudySession({ sessionId }: { sessionId: string }) {
   return (
     <main className={styles.page}>
       <header className={styles.header}>
-        <Link href={`/decks/${session.data.deck.id}`} className={styles.wordmark}>
+        <Link href={`/decks/${data.deck.id}`} className={styles.wordmark}>
           Andy<span>Hub</span>
         </Link>
-        <span>{session.data.deck.name}</span>
+        <span>{data.deck.name}</span>
       </header>
       <div
         className={styles.progressBar}
         role="progressbar"
         aria-label="Session progress"
         aria-valuemin={0}
-        aria-valuemax={session.data.totalQuestions}
-        aria-valuenow={session.data.currentIndex}
+        aria-valuemax={data.totalQuestions}
+        aria-valuenow={data.currentIndex}
       >
-        <div
-          style={{ width: `${(session.data.currentIndex / session.data.totalQuestions) * 100}%` }}
-        />
+        <div style={{ width: `${(data.currentIndex / data.totalQuestions) * 100}%` }} />
       </div>
-      {Boolean(session.data.requeued) && (
-        <p className={styles.comingBack}>{session.data.requeued} coming back</p>
+      {Boolean(data.requeued) && (
+        <p className={styles.comingBack}>{data.requeued} coming back</p>
       )}
       <div className={styles.studyGrid}>
         <SessionProgress
           card={card}
-          index={session.data.currentIndex}
-          total={session.data.totalQuestions}
+          index={data.currentIndex}
+          total={data.totalQuestions}
           grade={grade}
           reveal={reveal}
         />
@@ -622,12 +632,12 @@ export function StudySession({ sessionId }: { sessionId: string }) {
             <button
               type="button"
               className={styles.advance}
-              onClick={() => advance.mutate()}
-              disabled={advance.isPending}
+              onClick={() => advanceCard()}
+              disabled={advancing}
             >
-              {advance.isPending
+              {advancing
                 ? "Advancing…"
-                : session.data.currentIndex + 1 === session.data.totalQuestions
+                : data.currentIndex + 1 === data.totalQuestions
                   ? "View session summary →"
                   : "Next question →"}
             </button>
