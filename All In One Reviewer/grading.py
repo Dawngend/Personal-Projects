@@ -382,6 +382,7 @@ def _structured_equal(
     return True
 
 
+_MAX_SYMBOLIC_NODES = 64
 _SYMBOLIC_POWER = re.compile(r"\*\*|\^")
 _SYMBOLIC_EXPONENT = re.compile(r" *(?:[a-z]|[0-9]{1,2})(?![a-z0-9.]| *(?:\*\*|\^))")
 
@@ -397,6 +398,18 @@ def _is_safe_symbolic_input(value: str) -> bool:
     )
 
 
+def _symbolic_size(expr: Any) -> int:
+    from sympy import Basic
+
+    if not isinstance(expr, Basic):
+        raise ValueError("Expected a symbolic expression")
+
+    # Count a compound power as repeated factors without expanding it.
+    if expr.is_Pow and expr.exp.is_Integer and not expr.base.is_Atom:
+        return 2 + max(1, abs(int(expr.exp))) * _symbolic_size(expr.base)
+    return 1 + sum(_symbolic_size(arg) for arg in expr.args)
+
+
 def _symbolic_equivalent(answer: str, expected_answer: str) -> bool:
     if not _is_safe_symbolic_input(answer) or not _is_safe_symbolic_input(expected_answer):
         return False
@@ -410,16 +423,23 @@ def _symbolic_equivalent(answer: str, expected_answer: str) -> bool:
             standard_transformations,
         )
         transformations = standard_transformations + (convert_xor, implicit_multiplication_application)
-        names = "Symbol Integer Float Rational Function sqrt sin cos tan log ln exp pi E I Abs oo"
+        names = "Symbol Integer Float Rational Function Add Mul Pow sqrt sin cos tan log ln exp pi E I Abs oo"
         allowed_names = {name: getattr(sympy, name) for name in names.split()}
+        remaining_nodes = _MAX_SYMBOLIC_NODES
 
         def parse(value: str) -> Any:
-            return parse_expr(
+            nonlocal remaining_nodes
+            expr = parse_expr(
                 value,
                 local_dict={},
                 global_dict={"__builtins__": {}, **allowed_names},
                 transformations=transformations,
+                evaluate=False,
             )
+            remaining_nodes -= _symbolic_size(expr)
+            if remaining_nodes < 0:
+                raise ValueError("Symbolic comparison is too large")
+            return expr
 
         actual_vector = _parse_symbolic_vector(answer, parse)
         expected_vector = _parse_symbolic_vector(expected_answer, parse)

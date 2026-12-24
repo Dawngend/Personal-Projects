@@ -18,7 +18,7 @@ from zipfile import BadZipFile, ZipFile
 from fastapi import HTTPException, UploadFile
 from pydantic import ValidationError
 
-from extractor import process_module_file_v2
+from extractor import PdfPageLimitError, process_module_file_v2
 from generator import (
     MODEL_NAME,
     GenerationDependencies,
@@ -293,7 +293,11 @@ class ChatService:
     def stream_reply(self, module_id: str, message: str, action: ChatAction | None):
         """Yield assistant reply chunks as they arrive, then persist the full turn."""
         _, file_path = self.module_service.resolve_file(module_id)
-        module_text = process_module_file_v2(str(file_path))[:CHAT_CONTEXT_CHARS]
+        try:
+            module_text = process_module_file_v2(str(file_path))[:CHAT_CONTEXT_CHARS]
+        except PdfPageLimitError as exc:
+            yield str(exc)
+            return
         history = self.repository.list_chat_messages(module_id)
 
         self.repository.append_chat_message(module_id, "user", message)

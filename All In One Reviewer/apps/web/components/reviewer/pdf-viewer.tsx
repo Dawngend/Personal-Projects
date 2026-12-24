@@ -12,7 +12,6 @@ export function PdfViewer({ url }: { url: string }) {
 
   useEffect(() => {
     let cancelled = false;
-    setError(null);
     (async () => {
       const pdfjsLib = await import("pdfjs-dist");
       pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(

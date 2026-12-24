@@ -37,10 +37,9 @@ export function ReviewerView({ moduleId }: { moduleId: string }) {
     setStreamError(null);
     setInput("");
     setIsStreaming(true);
-    const assistantId = `live_${Date.now()}`;
     setLiveMessages([
-      { id: `live_${Date.now()}_user`, role: "user", content: trimmed },
-      { id: assistantId, role: "assistant", content: "" },
+      { id: "live_user", role: "user", content: trimmed },
+      { id: "live_assistant", role: "assistant", content: "" },
     ]);
     void streamChatReply(
       moduleId,
@@ -49,7 +48,7 @@ export function ReviewerView({ moduleId }: { moduleId: string }) {
       (delta) =>
         setLiveMessages((current) =>
           current.map((message) =>
-            message.id === assistantId ? { ...message, content: message.content + delta } : message,
+            message.role === "assistant" ? { ...message, content: message.content + delta } : message,
           ),
         ),
       () => {
@@ -92,7 +91,7 @@ export function ReviewerView({ moduleId }: { moduleId: string }) {
       <div className={styles.split}>
         <section className={styles.sourcePane}>
           {isPdf ? (
-            <PdfViewer url={moduleFileUrl(moduleId)} />
+            <PdfViewer key={moduleId} url={moduleFileUrl(moduleId)} />
           ) : (
             <p className={styles.noPreview}>
               No inline preview for this file type yet — ask the tutor about its content instead.
