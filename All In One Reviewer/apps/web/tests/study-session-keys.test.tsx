@@ -111,8 +111,12 @@ describe("study session keyboard", () => {
       ...session,
       card: { id: 1, type: "problem", question: "2 + 2?" },
     });
-    const grade = Promise.withResolvers();
-    mocks.submitAnswer.mockReturnValueOnce(grade.promise);
+    let resolveGrade: (value: unknown) => void = () => {};
+    mocks.submitAnswer.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveGrade = resolve;
+      }),
+    );
     await mount("#problem-answer");
     const answer = container.querySelector<HTMLInputElement>("#problem-answer")!;
     const check = container.querySelector("button")!;
@@ -130,7 +134,7 @@ describe("study session keyboard", () => {
     await press("Enter", answer);
 
     await act(async () => {
-      grade.resolve({ correct: true, complete: true, feedback: "Right." });
+      resolveGrade({ correct: true, complete: true, feedback: "Right." });
       await sleep(0);
     });
     expect(check.textContent).toBe("Check answer");
