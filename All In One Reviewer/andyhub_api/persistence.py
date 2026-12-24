@@ -361,6 +361,15 @@ class ApiRepository:
             row = connection.execute("SELECT * FROM quiz_sessions WHERE id = ?", (session_id,)).fetchone()
         return dict(row) if row else None
 
+    def missed_card_ids(self, session_id: str, deck_id: int) -> list[int]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT a.card_id FROM quiz_attempts a JOIN cards c ON c.id = a.card_id "
+                "WHERE a.session_id = ? AND a.wrong_count > 0 AND c.deck_id = ?",
+                (session_id, deck_id),
+            )
+            return [row[0] for row in rows]
+
     def advance(self, session_id: str) -> dict[str, Any] | None:
         with self._connection() as connection:
             connection.row_factory = sqlite3.Row
@@ -437,11 +446,18 @@ class ApiRepository:
 
     @staticmethod
     def _schedule_card(connection: sqlite3.Connection, card_id: int, correct: bool) -> None:
-        row = connection.execute("SELECT srs_box FROM cards WHERE id = ?", (card_id,)).fetchone()
+        row = connection.execute(
+            "SELECT srs_box, srs_due, last_result FROM cards WHERE id = ?", (card_id,)
+        ).fetchone()
         if row is None:
             return
-        box = min(row[0] + 1, 5) if correct else 1
-        due = study.today() + timedelta(days=study.BOX_INTERVALS[box])
+        box, due, last_result = row
+        today = study.today()
+        if correct and last_result == "correct" and due is not None and due > today.isoformat():
+            connection.execute("UPDATE cards SET last_result = 'correct' WHERE id = ?", (card_id,))
+            return
+        box = min(box + 1, 5) if correct else 1
+        due = today + timedelta(days=study.BOX_INTERVALS[box])
         connection.execute(
             "UPDATE cards SET srs_box = ?, srs_due = ?, last_result = ? WHERE id = ?",
             (box, due.isoformat(), "correct" if correct else "wrong", card_id),

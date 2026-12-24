@@ -706,20 +706,36 @@ class QuizService:
         self.decks = DeckRepository(database_path)
         self.cards = CardRepository(database_path)
 
-    def create(self, deck_id: int, mode: str) -> QuizSession:
+    def create(self, deck_id: int, mode: str, from_session_id: str | None = None) -> QuizSession:
         deck = self.decks.get(deck_id)
         if not deck:
             raise _not_found("Deck")
-        cards = self.cards.list_for_deck(deck_id)
-        if mode == "missed":
-            cards = [card for card in cards if card.last_result == "wrong"]
-        elif mode == "due":
-            today = study.today().isoformat()
-            cards = [card for card in cards if card.srs_box > 0 and card.srs_due is not None and card.srs_due <= today]
-        random.SystemRandom().shuffle(cards)
-        if not cards:
-            raise HTTPException(status_code=422, detail={"code": "empty_session", "message": "No cards match this quiz mode"})
-        return self._view(self.repository.create_session(deck_id, mode, [card.id for card in cards]))
+        if mode == "missed" and from_session_id is not None:
+            source = self.repository.get_session(from_session_id)
+            if not source:
+                raise _not_found("Quiz session")
+            if source["deck_id"] != deck_id:
+                raise HTTPException(
+                    status_code=422,
+                    detail={"code": "deck_mismatch", "message": "The quiz session belongs to another deck"},
+                )
+            card_ids = self.repository.missed_card_ids(from_session_id, deck_id)
+        else:
+            cards = self.cards.list_for_deck(deck_id)
+            if mode == "missed":
+                card_ids = [card.id for card in cards if card.last_result == "wrong"]
+            elif mode == "due":
+                today = study.today().isoformat()
+                card_ids = [card.id for card in cards if card.srs_box > 0 and card.srs_due is not None and card.srs_due <= today]
+            else:
+                card_ids = [card.id for card in cards]
+        random.SystemRandom().shuffle(card_ids)
+        if not card_ids:
+            message = "No cards match this quiz mode"
+            if mode == "due":
+                message = "Nothing is due in this deck today. Use Start all to study every card."
+            raise HTTPException(status_code=422, detail={"code": "empty_session", "message": message})
+        return self._view(self.repository.create_session(deck_id, mode, card_ids))
 
     def get(self, session_id: str) -> QuizSession:
         return self._view(session_id)
@@ -795,11 +811,15 @@ class QuizService:
 
     def summary(self, session_id: str) -> SessionSummary:
         data = self.repository.summary(session_id)
+        card_order = json.loads(data["session"]["card_order"])
         attempts = data["attempts"]
         missed_ids = [item["card_id"] for item in attempts if item["wrong_count"] > 0]
         return SessionSummary(
-            total_questions=len(json.loads(data["session"]["card_order"])), attempted=len(attempts),
+            total_questions=len(card_order),
+            attempted=len(attempts),
             correct=sum(item["status"] == "correct" and not item["revealed"] for item in attempts),
+            unique_cards=len(set(card_order)),
+            first_try_correct=sum(item["wrong_count"] == 0 and not item["revealed"] for item in attempts),
             missed_card_ids=missed_ids,
             missed_cards=[
                 MissedCard(id=item["card_id"], prompt=item["prompt"])
@@ -834,6 +854,8 @@ class QuizService:
             card = self.cards.get(order[session["current_index"]])
             if card:
                 current = safe_card(card)
+                if isinstance(current, MultipleChoiceCard):
+                    random.Random(f"{session_id}:{card.id}").shuffle(current.options)
         # A future entry is a queued return only if its card has already appeared.
         seen = set(order[:session["current_index"] + 1])
         requeued = sum(card_id in seen for card_id in order[session["current_index"] + 1:])

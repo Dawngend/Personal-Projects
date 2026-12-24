@@ -86,6 +86,30 @@ def state(settings, card_id):
         ).fetchone()
 
 
+def test_multiple_choice_options_shuffle_per_session(api):
+    client, settings = api
+    options = ["a", "b", "c", "d", "e", "f"]
+    deck = DeckRepository(settings.database_path).create_with_cards(
+        "Letters", "module.pdf", "English",
+        [NewCard("multiple_choice", "Which letter comes after b?", "c", options)],
+    )
+    session = start(client, deck.id)
+    url = f"/api/v1/quiz-sessions/{session['id']}"
+    for _ in range(2):
+        assert client.get(url).json()["card"]["options"] == session["card"]["options"]
+    assert answer(client, session, "c")["correct"] is True
+
+    orders = set()
+    for _ in range(20):
+        order = start(client, deck.id)["card"]["options"]
+        assert sorted(order) == options
+        orders.add(tuple(order))
+    assert len(orders) >= 2
+
+    preview = client.get(f"/api/v1/decks/{deck.id}?include=cards").json()
+    assert preview["cards"][0]["options"] == options
+
+
 def test_wrong_card_waits_behind_future_cards_and_first_try_return_schedules(api):
     client, settings = api
     deck, cards = make_deck(settings, count=3)
@@ -134,6 +158,26 @@ def test_wrong_card_waits_behind_future_cards_and_first_try_return_schedules(api
     assert summary["missedCards"] == [{"id": missed_id, "prompt": missed_prompt}]
     assert summary["missedCardIds"] == [missed_id]
     assert summary["revealedCardIds"] == []
+
+
+def test_summary_counts_unique_cards_and_first_try_answers(api):
+    client, settings = api
+    deck, _ = make_deck(settings, count=4)
+    session = start(client, deck.id)
+    for _ in range(2):
+        assert answer(client, session, "3")["correct"] is False
+        assert answer(client, session)["correct"] is True
+        session = advance(client, session)
+    for _ in range(4):
+        assert answer(client, session)["correct"] is True
+        session = advance(client, session)
+
+    summary = client.get(f"/api/v1/quiz-sessions/{session['id']}/summary").json()
+    assert summary["complete"] is True
+    assert summary["totalQuestions"] == 6
+    assert summary["correct"] == 4
+    assert summary["uniqueCards"] == 4
+    assert summary["firstTryCorrect"] == 2
 
 
 def test_a_card_keeps_returning_after_each_missed_pass(api):
@@ -216,6 +260,30 @@ def test_first_try_correct_uses_capped_leitner_intervals(api, initial_box, expec
     assert advance(client, session)["complete"] is True
 
 
+@pytest.mark.parametrize(
+    "days_until_due,last_result,expected_box,expected_days",
+    [
+        (4, "correct", 3, 4),
+        (4, "wrong", 4, 14),
+        (0, "correct", 4, 14),
+        (-1, "correct", 4, 14),
+    ],
+)
+def test_correct_answer_skips_promotion_only_for_early_repeat(
+    api, days_until_due, last_result, expected_box, expected_days
+):
+    client, settings = api
+    deck, cards = make_deck(settings)
+    card_id = cards[0].id
+    due = TODAY + timedelta(days=days_until_due)
+    set_state(settings, card_id, 3, due.isoformat(), last_result)
+
+    session = start(client, deck.id, "all")
+    assert answer(client, session)["correct"] is True
+    expected_due = TODAY + timedelta(days=expected_days)
+    assert state(settings, card_id) == (expected_box, expected_due.isoformat(), "correct")
+
+
 @pytest.mark.parametrize("initial_box", [0, 3, 5])
 @pytest.mark.parametrize("card_type,correct_value", [("multiple_choice", "4"), ("enumeration", "closure, identity"), ("problem", "4")])
 def test_wrong_resets_box_and_in_card_correction_does_not_schedule(api, initial_box, card_type, correct_value):
@@ -290,6 +358,7 @@ def test_reveal_resets_and_requeues_once_and_summary_retains_unique_prompts(api,
     assert advance(client, session)["complete"] is True
     summary = client.get(f"/api/v1/quiz-sessions/{session['id']}/summary").json()
     assert summary["totalQuestions"] == 4
+    assert summary["firstTryCorrect"] == 0
     assert {item["id"]: item["prompt"] for item in summary["missedCards"]} == {first_id: first_prompt, second_id: second_prompt}
     assert len(summary["missedCards"]) == 2
     assert set(summary["missedCardIds"]) == {first_id, second_id}
@@ -312,6 +381,41 @@ def test_missed_mode_uses_latest_result_not_lifetime_misses(api):
     empty = client.post("/api/v1/quiz-sessions", json={"deckId": deck.id, "mode": "missed"})
     assert empty.status_code == 422
     assert empty.json()["error"]["code"] == "empty_session"
+
+
+def test_practice_missed_includes_a_miss_corrected_on_return(api):
+    client, settings = api
+    deck, _ = make_deck(settings, count=3)
+    session = start(client, deck.id)
+    missed_id = session["card"]["id"]
+    assert answer(client, session, "3")["correct"] is False
+    for _ in range(3):
+        assert answer(client, session)["correct"] is True
+        session = advance(client, session)
+    assert session["card"]["id"] == missed_id
+    assert answer(client, session)["correct"] is True
+    assert advance(client, session)["complete"] is True
+
+    request = {"deckId": deck.id, "mode": "missed"}
+    practice = client.post("/api/v1/quiz-sessions", json={**request, "fromSessionId": session["id"]})
+    assert practice.status_code == 200, practice.text
+    assert practice.json()["totalQuestions"] == 1
+    assert practice.json()["card"]["id"] == missed_id
+    assert client.post("/api/v1/quiz-sessions", json=request).status_code == 422
+
+
+def test_practice_missed_rejects_unknown_and_other_deck_sessions(api):
+    client, settings = api
+    deck, cards = make_deck(settings)
+    set_state(settings, cards[0].id, 1, "2026-12-05", "wrong")
+    other, _ = make_deck(settings, name="Other")
+    source = start(client, other.id)
+    request = {"deckId": deck.id, "mode": "missed"}
+    missing = client.post("/api/v1/quiz-sessions", json={**request, "fromSessionId": "unknown"})
+    assert missing.status_code == 404
+    mismatch = client.post("/api/v1/quiz-sessions", json={**request, "fromSessionId": source["id"]})
+    assert mismatch.status_code == 422
+    assert mismatch.json()["error"]["code"] == "deck_mismatch"
 
 
 @pytest.mark.parametrize("clear_in_return_pass", [False, True])
@@ -354,6 +458,18 @@ def test_due_mode_only_includes_started_cards_due_on_or_before_today(api):
     empty = client.post("/api/v1/quiz-sessions", json={"deckId": deck.id, "mode": "due"})
     assert empty.status_code == 422
     assert empty.json()["error"]["code"] == "empty_session"
+    assert empty.json()["error"]["message"] == (
+        "Nothing is due in this deck today. Use Start all to study every card."
+    )
+
+
+@pytest.mark.parametrize("mode", ["all", "missed"])
+def test_empty_non_due_sessions_keep_the_generic_message(api, mode):
+    client, settings = api
+    deck = DeckRepository(settings.database_path).create("Empty", "", "Math")
+    response = client.post("/api/v1/quiz-sessions", json={"deckId": deck.id, "mode": mode})
+    assert response.status_code == 422
+    assert response.json()["error"]["message"] == "No cards match this quiz mode"
 
 
 def test_today_is_read_only_and_lists_only_due_decks_in_descending_count(api):

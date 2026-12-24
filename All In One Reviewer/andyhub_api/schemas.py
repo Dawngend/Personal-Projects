@@ -237,8 +237,9 @@ class NoteDetail(NoteSummary):
 class QuizSessionRequest(ApiModel):
     deck_id: int
     mode: Literal["all", "missed", "due"] = Field(
-        default="all", description="Missed selects last-result wrong; due selects scheduled cards due today."
+        default="all", description="Missed selects the source session's misses or defaults to latest wrong results; due selects scheduled cards due today."
     )
+    from_session_id: str | None = None
 
 
 class DeckReference(ApiModel):
@@ -325,6 +326,8 @@ class SessionSummary(ApiModel):
     total_questions: int
     attempted: int
     correct: int
+    unique_cards: int
+    first_try_correct: int
     missed_card_ids: list[int]
     revealed_card_ids: list[int]
     complete: bool

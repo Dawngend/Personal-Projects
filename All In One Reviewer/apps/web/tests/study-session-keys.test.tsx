@@ -34,7 +34,7 @@ let root: Root;
 let container: HTMLElement;
 
 // react-query tells React about changes on a timer, so steps wait for timer ticks.
-async function mount() {
+async function mount(selector = "[role=radio]") {
   const queryClient = new QueryClient();
   await act(async () => {
     root.render(
@@ -45,13 +45,14 @@ async function mount() {
   });
   await vi.waitFor(async () => {
     await act(async () => sleep(0));
-    expect(container.querySelector("[role=radio]")).not.toBeNull();
+    expect(container.querySelector(selector)).not.toBeNull();
   });
+  return queryClient;
 }
 
-async function press(key: string) {
+async function press(key: string, target: EventTarget = window) {
   await act(async () => {
-    window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+    target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
   });
   await act(async () => sleep(0));
 }
@@ -74,7 +75,79 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
+it("restores both drafts on reload but starts empty when the same card returns", async () => {
+  const problem = { ...session, card: { id: 1, type: "problem", question: "2 + 2?" } };
+  mocks.getSession.mockResolvedValue(problem);
+  const answer = () => container.querySelector<HTMLInputElement>("#problem-answer")!;
+  const scratch = () => container.querySelector<HTMLTextAreaElement>("#problem-scratch")!;
+  await mount("#problem-answer");
+  await act(async () => {
+    for (const [field, value] of [
+      [answer(), "3"],
+      [scratch(), "2 + 2"],
+    ] as const) {
+      // Use the native setter so React sees the input event as a user edit.
+      Reflect.set(Object.getPrototypeOf(field), "value", value, field);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  });
+
+  await act(async () => root.render(null));
+  const client = await mount("#problem-answer");
+  expect(answer().value).toBe("3");
+  expect(scratch().value).toBe("2 + 2");
+
+  await act(async () => {
+    client.setQueryData(["session", session.id], { ...problem, currentIndex: 1 });
+    await sleep(0);
+  });
+  expect(answer().value).toBe("");
+  expect(scratch().value).toBe("");
+});
+
 describe("study session keyboard", () => {
+  it("checks a nonempty problem answer once and ignores Enter while pending or resolved", async () => {
+    mocks.getSession.mockResolvedValue({
+      ...session,
+      card: { id: 1, type: "problem", question: "2 + 2?" },
+    });
+    const grade = Promise.withResolvers();
+    mocks.submitAnswer.mockReturnValueOnce(grade.promise);
+    await mount("#problem-answer");
+    const answer = container.querySelector<HTMLInputElement>("#problem-answer")!;
+    const check = container.querySelector("button")!;
+    await press("Enter", answer);
+    expect(mocks.submitAnswer).not.toHaveBeenCalled();
+
+    await act(async () => {
+      Reflect.set(HTMLInputElement.prototype, "value", "4", answer);
+      answer.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await press("Enter", answer);
+    expect(mocks.submitAnswer).toHaveBeenCalledWith("quiz_1", 1, { type: "problem", value: "4" });
+    expect(check.textContent).toBe("Checking…");
+    expect(check.disabled).toBe(true);
+    await press("Enter", answer);
+
+    await act(async () => {
+      grade.resolve({ correct: true, complete: true, feedback: "Right." });
+      await sleep(0);
+    });
+    expect(check.textContent).toBe("Check answer");
+    await press("Enter", answer);
+    expect(mocks.submitAnswer).toHaveBeenCalledTimes(1);
+    expect(mocks.advanceSession).not.toHaveBeenCalled();
+  });
+
+  it("replaces number shortcuts with Checking… while a choice is pending", async () => {
+    mocks.submitAnswer.mockReturnValueOnce(new Promise(() => {}));
+    await mount();
+    await press("2");
+    expect(container.querySelector("[role=radiogroup] p")?.textContent).toBe("Checking…");
+    await press("1");
+    expect(mocks.submitAnswer).toHaveBeenCalledTimes(1);
+  });
+
   it("submits a choice with its number key before the card is resolved", async () => {
     await mount();
     await press("2");

@@ -41,6 +41,10 @@
   letter-spacing: -0.075em;
   line-height: 0.9;
 }
+.hero h1,
+.preview {
+  overflow-wrap: anywhere;
+}
 .hero > p:last-child,
 .state > p {
   max-width: 600px;
@@ -215,7 +219,7 @@
   }
   .actions,
   .grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .actionButtons {
     align-items: stretch;
