@@ -34,7 +34,7 @@ let root: Root;
 let container: HTMLElement;
 
 // react-query tells React about changes on a timer, so steps wait for timer ticks.
-async function mount() {
+async function mount(selector = "[role=radio]") {
   const queryClient = new QueryClient();
   await act(async () => {
     root.render(
@@ -45,8 +45,9 @@ async function mount() {
   });
   await vi.waitFor(async () => {
     await act(async () => sleep(0));
-    expect(container.querySelector("[role=radio]")).not.toBeNull();
+    expect(container.querySelector(selector)).not.toBeNull();
   });
+  return queryClient;
 }
 
 async function press(key: string) {
@@ -72,6 +73,36 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   vi.clearAllMocks();
+});
+
+it("restores both drafts on reload but starts empty when the same card returns", async () => {
+  const problem = { ...session, card: { id: 1, type: "problem", question: "2 + 2?" } };
+  mocks.getSession.mockResolvedValue(problem);
+  const answer = () => container.querySelector<HTMLInputElement>("#problem-answer")!;
+  const scratch = () => container.querySelector<HTMLTextAreaElement>("#problem-scratch")!;
+  await mount("#problem-answer");
+  await act(async () => {
+    for (const [field, value] of [
+      [answer(), "3"],
+      [scratch(), "2 + 2"],
+    ] as const) {
+      // Use the native setter so React sees the input event as a user edit.
+      Reflect.set(Object.getPrototypeOf(field), "value", value, field);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  });
+
+  await act(async () => root.render(null));
+  const client = await mount("#problem-answer");
+  expect(answer().value).toBe("3");
+  expect(scratch().value).toBe("2 + 2");
+
+  await act(async () => {
+    client.setQueryData(["session", session.id], { ...problem, currentIndex: 1 });
+    await sleep(0);
+  });
+  expect(answer().value).toBe("");
+  expect(scratch().value).toBe("");
 });
 
 describe("study session keyboard", () => {

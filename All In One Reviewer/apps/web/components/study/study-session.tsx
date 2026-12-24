@@ -21,8 +21,12 @@ const typeMeta = {
   enumeration: ["02", "Enumeration"],
   problem: ["03", "Problem"],
 } as const;
-const draftKey = (sessionId: string, cardId: number, field: "answer" | "scratch") =>
-  `andyhub:study:${sessionId}:${cardId}:${field}`;
+const draftKey = (
+  sessionId: string,
+  currentIndex: number,
+  cardId: number,
+  field: "answer" | "scratch",
+) => `andyhub:study:${sessionId}:${currentIndex}:${cardId}:${field}`;
 
 function SessionProgress({
   card,
@@ -497,23 +501,21 @@ function StudyCard({
   card: QuizCard;
 }) {
   const queryClient = useQueryClient();
-  const [answer, setAnswer] = useState(
-    () => sessionStorage.getItem(draftKey(sessionId, card.id, "answer")) ?? "",
-  );
-  const [scratch, setScratch] = useState(
-    () => sessionStorage.getItem(draftKey(sessionId, card.id, "scratch")) ?? "",
-  );
+  const answerKey = draftKey(sessionId, data.currentIndex, card.id, "answer");
+  const scratchKey = draftKey(sessionId, data.currentIndex, card.id, "scratch");
+  const [answer, setAnswer] = useState(() => sessionStorage.getItem(answerKey) ?? "");
+  const [scratch, setScratch] = useState(() => sessionStorage.getItem(scratchKey) ?? "");
   const [grade, setGrade] = useState<GradeResult | null>(null);
   const [reveal, setReveal] = useState<RevealResult | null>(null);
   const [missedChoices, setMissedChoices] = useState<string[]>([]);
   const [correctChoice, setCorrectChoice] = useState<string | null>(null);
   const saveAnswer = (value: string) => {
     setAnswer(value);
-    sessionStorage.setItem(draftKey(sessionId, card.id, "answer"), value);
+    sessionStorage.setItem(answerKey, value);
   };
   const saveScratch = (value: string) => {
     setScratch(value);
-    sessionStorage.setItem(draftKey(sessionId, card.id, "scratch"), value);
+    sessionStorage.setItem(scratchKey, value);
   };
   const submit = useMutation({
     mutationFn: (value: string) => api.submitAnswer(sessionId, card.id, { type: card.type, value }),
