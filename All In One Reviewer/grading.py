@@ -48,7 +48,7 @@ def decode_card_options(raw_options: str | None) -> Any:
 def grade_enumeration(answer: str, expected_items: list[str]) -> tuple[list[str], list[str]]:
     """Grade expected phrases case-insensitively, preserving their stored spelling."""
 
-    normalized_answer = normalize_answer(answer)
+    normalized_answer = fold(answer)
     caught = [item for item in expected_items if _contains_complete_phrase(normalized_answer, item)]
     missed = [item for item in expected_items if item not in caught]
     return caught, missed
@@ -59,16 +59,18 @@ def grade_problem_answer(
 ) -> ProblemAnswerResult:
     """Return the first answer-comparison tier that proves equivalence."""
 
-    normalized_answer = normalize_answer(answer)
-    normalized_expected = normalize_answer(expected_answer)
-    if normalized_answer == normalized_expected:
+    if answer.casefold().split() == expected_answer.casefold().split():
         return ProblemAnswerResult("exact")
 
+    normalized_answer = _fold_problem_answer(answer)
+    normalized_expected = _fold_problem_answer(expected_answer)
+    if normalized_answer.endswith("()") and not normalized_expected.endswith("()"):
+        normalized_answer = normalized_answer.removesuffix("()")
     comparable_answer = _strip_answer_label(normalized_answer)
     comparable_expected = _strip_answer_label(normalized_expected)
-    if comparable_answer == comparable_expected:
-        return ProblemAnswerResult("exact")
 
+    # Numbers are read before the folded texts are compared, so a number that only
+    # matches once rewritten (such as "−4" or "$527.00") reports the numeric tier.
     numeric_answer = _parse_scalar(comparable_answer)
     numeric_expected = _parse_scalar(comparable_expected)
     if numeric_answer is not None and numeric_expected is not None:
@@ -81,6 +83,9 @@ def grade_problem_answer(
         ):
             return ProblemAnswerResult("numeric")
         return ProblemAnswerResult("fail")
+
+    if comparable_answer == comparable_expected:
+        return ProblemAnswerResult("exact")
 
     structured_answer = _parse_structured(comparable_answer) or _parse_assignment_sequence(
         normalized_answer
@@ -125,12 +130,53 @@ def problem_payload(options: Any, correct_answer: str) -> tuple[str, list[str]]:
     return correct_answer, []
 
 
-def normalize_answer(value: str) -> str:
-    return " ".join(value.casefold().split())
+_KEYBOARD_CHARACTERS = str.maketrans(
+    {
+        "‑": "-",
+        "‐": "-",
+        "–": "-",
+        "—": "-",
+        "−": "-",
+        "→": "->",
+        "↔": "<->",
+        "≠": "!=",
+        "≈": "=",
+        "×": "x",
+        "·": "",
+        "‘": "'",
+        "’": "'",
+        "“": "'",
+        "”": "'",
+        '"': "'",
+        **{chr(ord("₀") + digit): str(digit) for digit in range(10)},
+    }
+)
+
+
+def fold(text: str, case_sensitive: bool = False) -> str:
+    """Tidy an answer or key into plain keyboard text before any comparison."""
+
+    if not case_sensitive:
+        text = text.casefold()
+    text = " ".join(text.translate(_KEYBOARD_CHARACTERS).split())
+    text = re.sub(r"\bcentre\b", "center", text)
+    return text.replace(" && ", "; ")
+
+
+def _fold_problem_answer(text: str) -> str:
+    """Fold a problem answer and drop wrappers that do not change its meaning."""
+
+    text = fold(text).removesuffix(".")
+    quoted = re.fullmatch(r"'([^']*)'", text)
+    if quoted:
+        text = quoted.group(1).strip()
+    # Only drop a currency mark in front of a number, so a bare "php" answer survives.
+    text = re.sub(r"^(?:₱|\$|php) ?(?=[-+]?\.?\d)", "", text)
+    return text.removeprefix("sudo ")
 
 
 def _contains_complete_phrase(normalized_answer: str, expected_item: str) -> bool:
-    phrase = normalize_answer(expected_item)
+    phrase = fold(expected_item)
     if not phrase:
         return False
     pattern = re.escape(phrase).replace(r"\ ", r"\s+")
@@ -145,7 +191,7 @@ def _strip_answer_label(value: str) -> str:
 
 
 def _parse_scalar(value: str) -> Scalar | None:
-    normalized = value.replace("−", "-").replace(",", "").strip()
+    normalized = value.replace(",", "").strip()
     if not normalized:
         return None
     complex_value = _parse_complex(normalized)
@@ -226,7 +272,7 @@ def _numbers_close(
 
 
 def _display_resolution(value: str) -> float:
-    normalized = value.replace("−", "-").replace(",", "").strip()
+    normalized = value.replace(",", "").strip()
     if normalized.endswith("%"):
         return _display_resolution(normalized[:-1]) / 100
     match = re.fullmatch(r"[+-]?(\d+)(?:\.(\d*))?(?:e([+-]?\d+))?", normalized)
