@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date, timedelta
+import json
 import sqlite3
 
 from fastapi.testclient import TestClient
@@ -580,3 +581,35 @@ def test_parallel_submissions_schedule_and_requeue_once_per_pass(api):
     assert state(settings, card_id) == (2, "2026-12-07", "correct")
     assert CardRepository(settings.database_path).get(card_id).times_missed == 1
     assert advance(client, session)["complete"] is True
+
+
+def test_enumeration_needs_only_the_number_the_question_asks_for(api):
+    client, settings = api
+    items = ["owner (user)", "group", "others"]
+    deck = DeckRepository(settings.database_path).create_with_cards(
+        "Linux", "module.pdf", "DevNet",
+        [NewCard("enumeration", "Name two Linux file permission categories.", json.dumps(items), items)],
+    )
+    session = start(client, deck.id)
+    assert session["card"]["expectedCount"] == 2
+    graded = answer(client, session, "owner, group")
+    assert graded["correct"] is True
+    assert graded["caughtItems"] == ["owner (user)", "group"]
+    assert graded["missedItems"] == []
+
+
+@pytest.mark.parametrize(
+    ("question", "key", "value", "correct"),
+    [
+        ("Stop every nginx process.", "kill $(pidof nginx)", "pkill nginx", True),
+        ("Fill in the blank: svc = SVC(____=1000)", "C", "c", False),
+        ("Fill in the blank: svc = SVC(____=1000)", "C", "C", True),
+    ],
+)
+def test_problem_card_uses_accepted_answers_and_code_case(api, question, key, value, correct):
+    client, settings = api
+    options = {"final_answer": key, "solution_steps": [], "accepted_answers": ["pkill nginx"]}
+    deck = DeckRepository(settings.database_path).create_with_cards(
+        "Commands", "module.pdf", "DevNet", [NewCard("problem", question, key, options)],
+    )
+    assert answer(client, start(client, deck.id), value)["correct"] is correct

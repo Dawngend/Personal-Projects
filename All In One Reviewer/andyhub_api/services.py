@@ -30,7 +30,15 @@ from generator import (
     prepare_custom_deck,
     validate_generated_cards,
 )
-from grading import decode_card_options, grade_enumeration, grade_problem_answer, problem_payload
+from grading import (
+    accepted_answers,
+    decode_card_options,
+    grade_enumeration_result,
+    grade_problem_answer,
+    is_code_blank,
+    needed_item_count,
+    problem_payload,
+)
 from repositories import Card, CardRepository, Deck, DeckRepository
 
 from . import study
@@ -119,7 +127,8 @@ def safe_card(card: Card) -> QuizCard:
         items = decode_card_options(card.options)
         if not isinstance(items, list):
             items = decode_card_options(card.correct_answer)
-        return EnumerationCard(id=card.id, type="enumeration", question=card.question, expected_count=len(items) if isinstance(items, list) else 0)
+        items = items if isinstance(items, list) else []
+        return EnumerationCard(id=card.id, type="enumeration", question=card.question, expected_count=needed_item_count(items, card.question))
     if card.card_type == "problem":
         return ProblemCard(id=card.id, type="problem", question=card.question, answer_format_hint="Final answer (scalar/text auto-grading)")
     raise HTTPException(status_code=500, detail={"code": "unsupported_card", "message": "Stored card type is unsupported"})
@@ -722,11 +731,18 @@ class QuizService:
             expected = decode_card_options(card.options)
             if not isinstance(expected, list):
                 expected = decode_card_options(card.correct_answer)
-            caught, missed = grade_enumeration(value, expected if isinstance(expected, list) else [])
-            correct = bool(expected) and not missed
+            result = grade_enumeration_result(value, expected if isinstance(expected, list) else [], card.question)
+            correct = result.correct
+            caught = result.caught
+            # "Name two" is complete with two items, so nothing is missing then.
+            missed = [] if correct else result.missed
         else:
-            expected_answer, steps = problem_payload(decode_card_options(card.options), card.correct_answer)
-            outcome = grade_problem_answer(value, expected_answer)
+            options = decode_card_options(card.options)
+            expected_answer, steps = problem_payload(options, card.correct_answer)
+            for key in [expected_answer, *accepted_answers(options)]:
+                outcome = grade_problem_answer(value, key, case_sensitive=is_code_blank(card.question, key))
+                if outcome.matched:
+                    break
             # Keep a real bool for storage and the response; the tier travels
             # alongside it rather than inside it.
             correct = outcome.matched
