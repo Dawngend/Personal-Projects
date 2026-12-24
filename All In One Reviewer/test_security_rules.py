@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import builtins
+from contextlib import nullcontext
 from io import BytesIO
 from time import perf_counter
 from types import SimpleNamespace
@@ -17,7 +18,7 @@ from pptx import Presentation
 from andyhub_api.main import create_app
 from andyhub_api.persistence import ApiRepository
 from andyhub_api.settings import Settings
-from extractor import extract_text_from_pptx
+from extractor import extract_text_from_pdf, extract_text_from_pptx, process_module_file_v2
 from grading import _symbolic_equivalent, grade_problem_answer
 from repositories import DeckRepository, NewCard
 
@@ -242,6 +243,29 @@ def test_upload_limits_total_uncompressed_pptx_size(client):
     assert not list(client.app.state.settings.uploads_directory.iterdir())
 
 
+@pytest.mark.parametrize("scanned_pages", [150, 152])
+def test_pdf_ocr_limit_keeps_later_text(tmp_path, monkeypatch, scanned_pages):
+    scan = Mock()
+    scan.extract_text.return_value = ""
+    first = Mock()
+    first.extract_text.return_value = "Introduction " * 5
+    last = Mock()
+    last.extract_text.return_value = "Conclusion " * 5
+    pages = [first] * (499 - scanned_pages) + [scan] * scanned_pages + [last]
+    monkeypatch.setattr("extractor.pdfplumber.open", Mock(return_value=nullcontext(SimpleNamespace(pages=pages))))
+    ocr = Mock(return_value="Scanned text")
+    monkeypatch.setattr("extractor.pytesseract.image_to_string", ocr)
+    cache = tmp_path / "cache.txt"
+
+    text = extract_text_from_pdf("notes.pdf", cache)
+
+    assert scan.to_image.call_count == ocr.call_count == 150
+    assert text.count("Scanned text") == 150
+    assert text.count("OCR stopped after 150 pages") == (1 if scanned_pages > 150 else 0)
+    assert "Conclusion" in text
+    assert cache.read_text(encoding="utf-8") == text
+
+
 def test_extract_pptx_skips_tiff_and_keeps_slide_text(tmp_path, monkeypatch):
     ocr = Mock()
     monkeypatch.setattr("extractor.pytesseract.image_to_string", ocr)
@@ -276,6 +300,26 @@ JOB_REQUESTS = [
     ("/api/v1/generation-jobs", {"deckName": "Review", "subject": "Math", "totalQuestions": 1}),
     ("/api/v1/note-jobs", {"title": "Review", "subject": "Math"}),
 ]
+
+
+@pytest.mark.parametrize(("url", "fields"), JOB_REQUESTS)
+def test_job_reports_pdf_page_limit(client, module_id, monkeypatch, url, fields):
+    page = Mock()
+    pdf = SimpleNamespace(pages=[page] * 501)
+    monkeypatch.setattr("extractor.pdfplumber.open", Mock(return_value=nullcontext(pdf)))
+    state = client.app.state
+    monkeypatch.setattr("extractor.EXTRACTION_CACHE_DIR", state.settings.extraction_cache_directory)
+    service = state.generation_service if "deckName" in fields else state.note_service
+    service.dependencies_factory = Mock(return_value=Mock(extract_file=process_module_file_v2))
+
+    queued = client.post(url, json={**fields, "moduleIds": [module_id]}).json()
+    assert service.run_pending_once()
+    job = client.get(f"{url}/{queued['id']}").json()
+
+    assert job["status"] == "failed"
+    assert job["error"] == "This PDF has more than 500 pages. Split it into smaller files."
+    page.extract_text.assert_not_called()
+    assert not list(state.settings.extraction_cache_directory.glob("*.txt"))
 
 
 def test_generation_and_note_queues_have_independent_caps(client_factory):

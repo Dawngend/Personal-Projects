@@ -8,6 +8,14 @@ from PIL import Image
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 
+MAX_PDF_PAGES = 500
+MAX_OCR_PAGES = 150
+
+
+class PdfPageLimitError(ValueError):
+    """A PDF is too long to process in a generation job."""
+
+
 # Tesseract ships outside PATH on Windows, so pytesseract can't find it by
 # default; OCR then fails silently and process_module_file_v2 returns empty
 # text for any scanned/image-only PDF. ANDYHUB_TESSERACT_CMD overrides the
@@ -38,29 +46,42 @@ def content_hash(file_path: str | os.PathLike[str]) -> str:
 def get_cache_filename(file_path: str | os.PathLike[str]) -> str:
     """Store extraction text by source content, independent of the upload filename."""
 
-    return str(EXTRACTION_CACHE_DIR / f"{content_hash(file_path)}.txt")
+    # Older PDF cache entries were extracted without page or OCR limits.
+    suffix = f".pdf-{MAX_PDF_PAGES}-{MAX_OCR_PAGES}" if Path(file_path).suffix.lower() == ".pdf" else ""
+    return str(EXTRACTION_CACHE_DIR / f"{content_hash(file_path)}{suffix}.txt")
+
+
+def _scan_pdf_page(page, page_number):
+    print(f"  -> Scanning image on PDF page {page_number}...")
+    try:
+        image = page.to_image(resolution=300).original
+        text = pytesseract.image_to_string(image)
+        if text.strip():
+            return "\n[Scanned from Image]:\n" + text + "\n\n"
+    except Exception as e:
+        print(f"  [Warning] Failed to OCR image on page {page_number}: {e}")
+    return ""
+
 
 def extract_text_from_pdf(file_path, cache_file):
     extracted_text = ""
+    scan_pages = 0
     try:
-        with pdfplumber.open(file_path) as pdf:
-            for i, page in enumerate(pdf.pages):
-                page_text = ""
-                text = page.extract_text()
-                if text:
-                    page_text += text + "\n\n"
+        # Request one extra page to detect oversize PDFs without building every page.
+        with pdfplumber.open(file_path, pages=range(1, MAX_PDF_PAGES + 2)) as pdf:
+            if len(pdf.pages) > MAX_PDF_PAGES:
+                raise PdfPageLimitError(f"This PDF has more than {MAX_PDF_PAGES} pages. Split it into smaller files.")
 
-                # Scan full-page screenshots
-                if not text or len(text.strip()) < 50:
-                    print(f"  -> Scanning image on PDF page {i + 1}...")
-                    try:
-                        pil_image = page.to_image(resolution=300).original
-                        ocr_text = pytesseract.image_to_string(pil_image)
-                        if ocr_text.strip():
-                            page_text += "\n[Scanned from Image]:\n" + ocr_text + "\n\n"
-                    except Exception as e:
-                        print(f"  [Warning] Failed to OCR image on page {i + 1}: {e}")
-                
+            for page_number, page in enumerate(pdf.pages, start=1):
+                text = page.extract_text() or ""
+                page_text = text + "\n\n" if text else ""
+                if len(text.strip()) < 50:
+                    scan_pages += 1
+                    if scan_pages <= MAX_OCR_PAGES:
+                        page_text += _scan_pdf_page(page, page_number)
+                    elif scan_pages == MAX_OCR_PAGES + 1:
+                        page_text += f"OCR stopped after {MAX_OCR_PAGES} pages. Later images were not scanned.\n\n"
+
                 extracted_text += page_text
                 
                 # INCREMENTAL SAVE: Write to hard drive immediately!
@@ -68,6 +89,8 @@ def extract_text_from_pdf(file_path, cache_file):
                     f.write(page_text)
 
         return extracted_text
+    except PdfPageLimitError:
+        raise
     except Exception as e:
         return f"Error reading PDF: {e}"
 
