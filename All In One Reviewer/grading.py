@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import json
 import math
 import re
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 
 ComparisonTier = Literal["exact", "numeric", "structured", "symbolic", "fail"]
@@ -382,20 +382,47 @@ def _structured_equal(
     return True
 
 
+_SYMBOLIC_POWER = re.compile(r"\*\*|\^")
+_SYMBOLIC_EXPONENT = re.compile(r" *(?:[a-z]|[0-9]{1,2})(?![a-z0-9.]| *(?:\*\*|\^))")
+
+
+def _is_safe_symbolic_input(value: str) -> bool:
+    if len(value) > 200 or not re.fullmatch(r"[a-z0-9 +*/^()\[\]{},.\-]+", value):
+        return False
+    if re.search(r"\. *[a-z]", value):
+        return False
+    return all(
+        _SYMBOLIC_EXPONENT.match(value, power.end())
+        for power in _SYMBOLIC_POWER.finditer(value)
+    )
+
+
 def _symbolic_equivalent(answer: str, expected_answer: str) -> bool:
+    if not _is_safe_symbolic_input(answer) or not _is_safe_symbolic_input(expected_answer):
+        return False
+
     try:
         import sympy
         from sympy.parsing.sympy_parser import (
+            convert_xor,
             implicit_multiplication_application,
             parse_expr,
             standard_transformations,
         )
-    except ImportError:
-        return False
-    try:
-        transformations = standard_transformations + (implicit_multiplication_application,)
-        actual_vector = _parse_symbolic_vector(answer, parse_expr, transformations)
-        expected_vector = _parse_symbolic_vector(expected_answer, parse_expr, transformations)
+        transformations = standard_transformations + (convert_xor, implicit_multiplication_application)
+        names = "Symbol Integer Float Rational Function sqrt sin cos tan log ln exp pi E I Abs oo"
+        allowed_names = {name: getattr(sympy, name) for name in names.split()}
+
+        def parse(value: str) -> Any:
+            return parse_expr(
+                value,
+                local_dict={},
+                global_dict={"__builtins__": {}, **allowed_names},
+                transformations=transformations,
+            )
+
+        actual_vector = _parse_symbolic_vector(answer, parse)
+        expected_vector = _parse_symbolic_vector(expected_answer, parse)
         if actual_vector is not None or expected_vector is not None:
             if actual_vector is None or expected_vector is None:
                 return False
@@ -406,17 +433,17 @@ def _symbolic_equivalent(answer: str, expected_answer: str) -> bool:
                 for actual, expected in zip(actual_vector, expected_vector)
             )
 
-        actual = parse_expr(answer, transformations=transformations)
-        expected = parse_expr(expected_answer, transformations=transformations)
+        actual = parse(answer)
+        expected = parse(expected_answer)
         return bool(sympy.simplify(actual - expected) == 0)
-    except (SyntaxError, TypeError, ValueError):
+    except Exception:
         return False
 
 
-def _parse_symbolic_vector(value: str, parse_expr: Any, transformations: Any) -> tuple[Any, ...] | None:
+def _parse_symbolic_vector(value: str, parse: Callable[[str], Any]) -> tuple[Any, ...] | None:
     """Parse vector literals and linear combinations of scalar-vector terms."""
 
-    literal = _symbolic_vector_literal(value, parse_expr, transformations)
+    literal = _symbolic_vector_literal(value, parse)
     if literal is not None:
         return literal
 
@@ -425,7 +452,7 @@ def _parse_symbolic_vector(value: str, parse_expr: Any, transformations: Any) ->
         return None
     total: list[Any] | None = None
     for sign, term in terms:
-        scaled = _symbolic_scaled_vector(term, parse_expr, transformations)
+        scaled = _symbolic_scaled_vector(term, parse)
         if scaled is None:
             return None
         coefficient, vector = scaled
@@ -438,9 +465,7 @@ def _parse_symbolic_vector(value: str, parse_expr: Any, transformations: Any) ->
     return tuple(total) if total is not None else None
 
 
-def _symbolic_vector_literal(
-    value: str, parse_expr: Any, transformations: Any
-) -> tuple[Any, ...] | None:
+def _symbolic_vector_literal(value: str, parse: Callable[[str], Any]) -> tuple[Any, ...] | None:
     stripped = value.strip()
     delimiters = {"[": "]", "(": ")", "<": ">"}
     if len(stripped) < 2 or delimiters.get(stripped[0]) != stripped[-1]:
@@ -448,19 +473,17 @@ def _symbolic_vector_literal(
     parts = _split_top_level(stripped[1:-1])
     if parts is None or len(parts) < 2:
         return None
-    return tuple(parse_expr(part, transformations=transformations) for part in parts)
+    return tuple(parse(part) for part in parts)
 
 
 def _symbolic_scaled_vector(
-    value: str, parse_expr: Any, transformations: Any
+    value: str, parse: Callable[[str], Any]
 ) -> tuple[Any, tuple[Any, ...]] | None:
     stripped = value.strip()
     opening_index = _first_top_level_opening(stripped)
     if opening_index is None:
         return None
-    vector = _symbolic_vector_literal(
-        stripped[opening_index:], parse_expr, transformations
-    )
+    vector = _symbolic_vector_literal(stripped[opening_index:], parse)
     if vector is None:
         return None
     coefficient_text = stripped[:opening_index].strip()
@@ -468,7 +491,7 @@ def _symbolic_scaled_vector(
         coefficient_text = coefficient_text[:-1].rstrip()
     if not coefficient_text:
         return None
-    coefficient = parse_expr(coefficient_text, transformations=transformations)
+    coefficient = parse(coefficient_text)
     return coefficient, vector
 
 

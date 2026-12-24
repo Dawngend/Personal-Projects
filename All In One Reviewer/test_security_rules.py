@@ -1,0 +1,356 @@
+"""Offline regressions for AndyHub security rules."""
+
+from __future__ import annotations
+
+import builtins
+from io import BytesIO
+from time import perf_counter
+from types import SimpleNamespace
+from unittest.mock import Mock
+from zipfile import ZipFile, ZipInfo
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+from pptx import Presentation
+
+from andyhub_api.main import create_app
+from andyhub_api.persistence import ApiRepository
+from andyhub_api.settings import Settings
+from extractor import extract_text_from_pptx
+from grading import _symbolic_equivalent, grade_problem_answer
+from repositories import DeckRepository, NewCard
+
+
+PDF = "application/pdf"
+PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+
+
+@pytest.fixture
+def max_upload_bytes():
+    return Settings.max_upload_bytes
+
+
+@pytest.fixture
+def client_factory(tmp_path):
+    def make_client(*, chat_clock=perf_counter, **settings_overrides):
+        settings = Settings(
+            database_path=tmp_path / "reviewer.db",
+            uploads_directory=tmp_path / "uploads",
+            extraction_cache_directory=tmp_path / "cache",
+            initialize_course_memory=False,
+            start_generation_worker=False,
+            **settings_overrides,
+        )
+        app = create_app(
+            settings,
+            dependencies_factory=Mock(side_effect=AssertionError("Security tests must not start generation")),
+            chat_clock=chat_clock,
+        )
+        return TestClient(app)
+
+    return make_client
+
+
+@pytest.fixture
+def client(client_factory, max_upload_bytes):
+    with client_factory(max_upload_bytes=max_upload_bytes) as client:
+        yield client
+
+
+def _start_quiz(client, card):
+    deck = DeckRepository(client.app.state.settings.database_path).create_with_cards(
+        "Security checks", "module.pdf", "Math", [card]
+    )
+    response = client.post("/api/v1/quiz-sessions", json={"deckId": deck.id, "mode": "all"})
+    assert response.status_code == 200, response.text
+    session = response.json()
+    return f"/api/v1/quiz-sessions/{session['id']}/answers", session["card"]["id"]
+
+
+@pytest.fixture
+def import_sentinel(monkeypatch):
+    original_import = builtins.__import__
+    sentinel = Mock()
+
+    def tracked_import(name, globals=None, locals=None, fromlist=(), level=0):
+        # An explicit __import__('os') call omits the globals passed by an import statement.
+        if name == "os" and globals is None:
+            sentinel()
+        return original_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", tracked_import)
+    return sentinel
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "__import__('os').getpid()",
+        "eval(chr(49))",
+        "getattr(x, chr(95))",
+        "().__class__",
+        "(lambda: 1)()",
+        "9**99**99",
+    ],
+)
+def test_quiz_rejects_unsafe_problem_answers(client, import_sentinel, answer):
+    url, card_id = _start_quiz(client, NewCard("problem", "Solve", "x+1"))
+    started = perf_counter()
+    response = client.post(url, json={"cardId": card_id, "answer": {"type": "problem", "value": answer}})
+    assert perf_counter() - started < 2
+    assert response.status_code == 200, response.text
+    assert response.json()["correct"] is False
+    import_sentinel.assert_not_called()
+
+
+def test_grading_rejects_unsafe_stored_answer(import_sentinel):
+    result = grade_problem_answer("x+1", "__import__('os').getpid()")
+    assert result.tier == "fail"
+    import_sentinel.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected", "tier"),
+    [
+        ("2x+3", "3+2*x", "symbolic"),
+        ("sqrt(2)/2", "1/sqrt(2)", "numeric"),
+        ("sin(x)**2+cos(x)**2", "1", "symbolic"),
+        ("x^99", "x**98*x", "symbolic"),
+        ("x**n*x", "x ^ n * x", "symbolic"),
+    ],
+)
+def test_safe_math_still_matches(answer, expected, tier):
+    assert _symbolic_equivalent(answer, expected)
+    assert grade_problem_answer(answer, expected).tier == tier
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        ("+".join(["x"] * 101), "101*x"),
+        ("2.e2*x", "200*x"),
+        ("x**100", "x**50*x**50"),
+        ("x**2.0", "x**2"),
+        ("x**(2)", "x*x"),
+        ("x ^ 2 ** 2", "x**4"),
+    ],
+)
+def test_disallowed_symbolic_forms_do_not_match(answer, expected):
+    assert not _symbolic_equivalent(answer, expected)
+    assert not _symbolic_equivalent(expected, answer)
+
+
+@pytest.mark.parametrize(
+    "card",
+    [
+        NewCard("multiple_choice", "Choose", "A", ["A", "B"]),
+        NewCard("enumeration", "List", "closure", ["closure"]),
+        NewCard("problem", "Solve", "x+1"),
+    ],
+    ids=["multiple_choice", "enumeration", "problem"],
+)
+def test_quiz_answer_length_limit(client, card):
+    url, card_id = _start_quiz(client, card)
+    answer = {"type": card.card_type, "value": "a" * 2000}
+    response = client.post(url, json={"cardId": card_id, "answer": answer})
+    assert response.status_code == 200, response.text
+
+    answer["value"] += "a"
+    response = client.post(url, json={"cardId": card_id, "answer": answer})
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "validation_error"
+
+
+def _upload(client, name, content, media_type):
+    return client.post("/api/v1/modules", files={"files": (name, content, media_type)})
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "media_type", "code"),
+    [
+        ("notes.pdf", b"<html>Not a PDF</html>", PDF, "unsupported_file"),
+        ("notes.exe", b"not a document", "application/octet-stream", "unsupported_file"),
+        ("notes.pdf", b"%PDF-1.4\nnotes", "text/html", "unsupported_media_type"),
+        ("notes.pptx", b"not a ZIP", PPTX, "unsupported_file"),
+        ("notes.pdf", b" " * 1024 + b"%PDF-1.4\nnotes", PDF, "unsupported_file"),
+    ],
+)
+def test_rejected_upload_leaves_no_files(client, name, content, media_type, code):
+    response = _upload(client, name, content, media_type)
+    assert response.status_code == 415, response.text
+    assert response.json()["error"]["code"] == code
+    assert not list(client.app.state.settings.uploads_directory.iterdir())
+
+
+@pytest.mark.parametrize("max_upload_bytes", [1024])
+def test_upload_size_limit_leaves_no_files(client):
+    response = _upload(client, "notes.pdf", b"%PDF-" + b"x" * 1020, PDF)
+    assert response.status_code == 413, response.text
+    assert response.json()["error"]["code"] == "upload_too_large"
+    assert not list(client.app.state.settings.uploads_directory.iterdir())
+
+
+@pytest.mark.parametrize("prefix_length", [0, 1019])
+def test_upload_accepts_pdf_header_in_first_1024_bytes(client, prefix_length):
+    content = b" " * prefix_length + b"%PDF-1.4\nnotes"
+    response = _upload(client, "notes.pdf", content, PDF)
+    assert response.status_code == 201, response.text
+    stored_file, = client.app.state.settings.uploads_directory.iterdir()
+    assert stored_file.read_bytes() == content
+
+
+@pytest.mark.parametrize("entry_name", ["[Content_Types].xml", "ppt/presentation.xml"])
+def test_upload_rejects_zip_missing_pptx_entry(client, entry_name):
+    content = BytesIO()
+    with ZipFile(content, "w") as archive:
+        archive.writestr(entry_name, b"")
+
+    response = _upload(client, "notes.pptx", content.getvalue(), PPTX)
+    assert response.status_code == 415, response.text
+    assert response.json()["error"]["code"] == "unsupported_file"
+    assert not list(client.app.state.settings.uploads_directory.iterdir())
+
+
+@pytest.mark.parametrize(("entry_count", "status_code"), [(2, 201), (10_000, 201), (10_001, 415)])
+def test_upload_limits_pptx_entry_count(client, entry_count, status_code):
+    content = BytesIO()
+    with ZipFile(content, "w") as archive:
+        archive.writestr("[Content_Types].xml", b"")
+        for index in range(entry_count - 1):
+            archive.writestr(f"ppt/{index}.xml", b"")
+
+    response = _upload(client, "notes.pptx", content.getvalue(), PPTX)
+    assert response.status_code == status_code, response.text
+    if status_code == 415:
+        assert response.json()["error"]["code"] == "unsupported_file"
+        assert not list(client.app.state.settings.uploads_directory.iterdir())
+
+
+def test_upload_limits_total_uncompressed_pptx_size(client):
+    content = BytesIO()
+    with ZipFile(content, "w") as archive:
+        for name in ("[Content_Types].xml", "ppt/presentation.xml"):
+            entry = ZipInfo(name)
+            archive.writestr(entry, b"")
+            # Set the size in the central directory without writing a large payload.
+            entry.file_size = 100 * 1024 * 1024 + 1
+
+    response = _upload(client, "notes.pptx", content.getvalue(), PPTX)
+    assert response.status_code == 415, response.text
+    assert response.json()["error"]["code"] == "unsupported_file"
+    assert not list(client.app.state.settings.uploads_directory.iterdir())
+
+
+def test_extract_pptx_skips_tiff_and_keeps_slide_text(tmp_path, monkeypatch):
+    ocr = Mock()
+    monkeypatch.setattr("extractor.pytesseract.image_to_string", ocr)
+    picture = BytesIO()
+    Image.new("RGB", (2, 2)).save(picture, format="TIFF")
+    picture.seek(0)
+    presentation = Presentation()
+    slide = presentation.slides.add_slide(presentation.slide_layouts[5])
+    slide.shapes.title.text = "Text beside a TIFF"
+    slide.shapes.add_picture(picture, 0, 0)
+    source = tmp_path / "notes.pptx"
+    presentation.save(source)
+
+    text = extract_text_from_pptx(source, tmp_path / "cache.txt")
+
+    assert "Text beside a TIFF" in text
+    ocr.assert_not_called()
+
+
+@pytest.fixture
+def module_id(client):
+    return _upload_pdf_module(client)
+
+
+def _upload_pdf_module(client, filename="notes.pdf"):
+    response = _upload(client, filename, f"%PDF-1.4\n{filename}".encode(), PDF)
+    assert response.status_code == 201
+    return response.json()["items"][0]["id"]
+
+
+JOB_REQUESTS = [
+    ("/api/v1/generation-jobs", {"deckName": "Review", "subject": "Math", "totalQuestions": 1}),
+    ("/api/v1/note-jobs", {"title": "Review", "subject": "Math"}),
+]
+
+
+def test_generation_and_note_queues_have_independent_caps(client_factory):
+    with client_factory(max_active_jobs=2) as client:
+        module_id = _upload_pdf_module(client)
+        repository = ApiRepository(client.app.state.settings.database_path)
+
+        for url, fields in JOB_REQUESTS:
+            payload = {**fields, "moduleIds": [module_id]}
+            for _ in range(2):
+                response = client.post(url, json=payload)
+                assert response.status_code == 202
+                assert response.json()["status"] == "queued"
+            response = client.post(url, json=payload)
+            assert response.status_code == 429
+            assert response.json()["error"]["code"] == "queue_full"
+
+        transitions = [
+            (repository.claim_next_job, repository.update_job, "complete"),
+            (repository.claim_next_note_job, repository.update_note_job, "failed"),
+        ]
+        for (url, fields), (claim, update, terminal_status) in zip(JOB_REQUESTS, transitions):
+            payload = {**fields, "moduleIds": [module_id]}
+            running_job = claim()
+            response = client.post(url, json=payload)
+            assert response.status_code == 429
+            assert response.json()["error"]["code"] == "queue_full"
+
+            update(running_job["id"], status=terminal_status)
+            assert client.post(url, json=payload).status_code == 202
+
+
+def test_tutor_rate_limit_is_shared_and_slides(client_factory, monkeypatch):
+    clock = Mock(return_value=0.0)
+    chunk = SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content="Tutor reply"))])
+    complete = Mock(return_value=[chunk])
+    groq_client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=complete)))
+    get_client = Mock(return_value=groq_client)
+    monkeypatch.setattr("andyhub_api.services._get_client", get_client)
+    monkeypatch.setattr("andyhub_api.services.process_module_file_v2", lambda _: "Module text")
+
+    with client_factory(chat_requests_per_minute=2, chat_clock=clock) as client:
+        first = _upload_pdf_module(client)
+        second = _upload_pdf_module(client, "other.pdf")
+
+        def reply(module_id):
+            return client.post(f"/api/v1/modules/{module_id}/chat/events", json={"message": "Explain this"})
+
+        assert reply(first).status_code == 200
+        clock.return_value = 30.0
+        assert reply(second).status_code == 200
+        clock.return_value = 59.0
+        response = reply(second)
+        assert response.status_code == 429
+        assert response.json()["error"]["code"] == "rate_limited"
+        assert get_client.call_count == complete.call_count == 2
+
+        clock.return_value = 61.0
+        response = reply(second)
+        assert response.status_code == 200
+        assert "Tutor reply" in response.text
+        assert reply(first).status_code == 429
+        assert get_client.call_count == complete.call_count == 3
+
+
+@pytest.mark.parametrize(("environment", "status_code"), [("production", 404), ("development", 200)])
+def test_api_docs_visibility(client_factory, environment, status_code):
+    with client_factory(environment=environment) as client:
+        for url in ("/docs", "/redoc", "/openapi.json"):
+            assert client.get(url).status_code == status_code
+
+
+@pytest.mark.parametrize(("url", "fields"), JOB_REQUESTS)
+def test_job_request_limits_module_count(client, module_id, url, fields):
+    assert client.post(url, json={**fields, "moduleIds": [module_id] * 20}).status_code == 202
+    response = client.post(url, json={**fields, "moduleIds": [module_id] * 21})
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"

@@ -112,7 +112,7 @@ class ModuleList(ApiModel):
 class GenerationRequest(ApiModel):
     deck_name: str = Field(min_length=1, max_length=200)
     subject: str = Field(min_length=1, max_length=200)
-    module_ids: list[str] = Field(min_length=1)
+    module_ids: list[str] = Field(min_length=1, max_length=20)
     question_style: QuestionStyle = "mixed"
     total_questions: int = Field(ge=1, le=100)
 
@@ -132,7 +132,7 @@ class GenerationJob(ApiModel):
 class NoteRequest(ApiModel):
     title: str = Field(min_length=1, max_length=200)
     subject: str = Field(min_length=1, max_length=200)
-    module_ids: list[str] = Field(min_length=1)
+    module_ids: list[str] = Field(min_length=1, max_length=20)
     depth: NoteDepth = "standard"
 
 
@@ -258,17 +258,17 @@ class QuizSession(ApiModel):
 
 class MultipleChoiceAnswer(ApiModel):
     type: Literal["multiple_choice"]
-    value: str
+    value: str = Field(max_length=2000)
 
 
 class EnumerationAnswer(ApiModel):
     type: Literal["enumeration"]
-    value: str
+    value: str = Field(max_length=2000)
 
 
 class ProblemAnswer(ApiModel):
     type: Literal["problem"]
-    value: str
+    value: str = Field(max_length=2000)
 
 
 AnswerPayload = Annotated[

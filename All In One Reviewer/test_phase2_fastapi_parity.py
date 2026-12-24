@@ -55,13 +55,13 @@ class Phase2ApiTests(unittest.TestCase):
     def test_upload_generation_and_quiz_complete_without_exposing_answer_keys(self):
         upload = self.client.post(
             "/api/v1/modules",
-            files=[("files", ("Linear Algebra.pdf", b"module source", "application/pdf"))],
+            files=[("files", ("Linear Algebra.pdf", b"%PDF-1.4\nmodule source", "application/pdf"))],
         )
         self.assertEqual(upload.status_code, 201, upload.text)
         module = upload.json()["items"][0]
         self.assertTrue(module["id"].startswith("mod_"))
-        self.assertEqual(module["contentHash"], "sha256:" + __import__("hashlib").sha256(b"module source").hexdigest())
-        duplicate = self.client.post("/api/v1/modules", files=[("files", ("copy.pdf", b"module source", "application/pdf"))])
+        self.assertEqual(module["contentHash"], "sha256:" + __import__("hashlib").sha256(b"%PDF-1.4\nmodule source").hexdigest())
+        duplicate = self.client.post("/api/v1/modules", files=[("files", ("copy.pdf", b"%PDF-1.4\nmodule source", "application/pdf"))])
         self.assertTrue(duplicate.json()["items"][0]["duplicate"])
 
         queued = self.client.post("/api/v1/generation-jobs", json={

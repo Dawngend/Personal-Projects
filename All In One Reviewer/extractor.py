@@ -85,7 +85,7 @@ def extract_text_from_pptx(file_path, cache_file):
                     print(f"  -> Scanning image on PPTX slide {i + 1}...")
                     try:
                         image_bytes = shape.image.blob
-                        image = Image.open(io.BytesIO(image_bytes))
+                        image = Image.open(io.BytesIO(image_bytes), formats=["PNG", "JPEG", "GIF", "BMP"])
                         ocr_text = pytesseract.image_to_string(image)
                         if ocr_text.strip():
                             slide_text += "\n[Scanned from Image]:\n" + ocr_text + "\n"

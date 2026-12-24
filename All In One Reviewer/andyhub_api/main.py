@@ -53,6 +53,7 @@ def create_app(
     settings: Settings | None = None,
     *,
     dependencies_factory: Callable[[], GenerationDependencies] = default_generation_dependencies,
+    chat_clock: Callable[[], float] = time.monotonic,
 ) -> FastAPI:
     configure_logging()
     settings = settings or Settings.defaults()
@@ -63,7 +64,7 @@ def create_app(
     generation_service = GenerationService(settings, repository, dependencies_factory, worker_lock)
     note_service = NoteService(settings, repository, dependencies_factory, worker_lock)
     quiz_service = QuizService(repository, settings.database_path)
-    chat_service = ChatService(settings, repository, module_service)
+    chat_service = ChatService(settings, repository, module_service, clock=chat_clock)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -83,7 +84,15 @@ def create_app(
                 generation_service.stop()
                 note_service.stop()
 
-    app = FastAPI(title="AndyHub API", version="1.0.0", lifespan=lifespan)
+    production = settings.environment == "production"
+    app = FastAPI(
+        title="AndyHub API",
+        version="1.0.0",
+        lifespan=lifespan,
+        docs_url=None if production else "/docs",
+        redoc_url=None if production else "/redoc",
+        openapi_url=None if production else "/openapi.json",
+    )
     app.state.settings = settings
     app.state.generation_service = generation_service
     app.state.note_service = note_service
@@ -181,6 +190,7 @@ def create_app(
     @app.post("/api/v1/modules/{module_id}/chat/events")
     async def post_module_chat(module_id: str, request: ChatRequest) -> StreamingResponse:
         module_service.resolve_file(module_id)
+        chat_service.check_rate_limit()
 
         def stream():
             for delta in chat_service.stream_reply(module_id, request.message, request.action):
