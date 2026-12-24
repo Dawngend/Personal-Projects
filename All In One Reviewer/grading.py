@@ -59,7 +59,7 @@ def grade_problem_answer(
 ) -> ProblemAnswerResult:
     """Return the first answer-comparison tier that proves equivalence."""
 
-    if answer.casefold().split() == expected_answer.casefold().split():
+    if answer.split() == expected_answer.split():
         return ProblemAnswerResult("exact")
 
     normalized_answer = _fold_problem_answer(answer)
@@ -163,16 +163,32 @@ def fold(text: str, case_sensitive: bool = False) -> str:
     return text.replace(" && ", "; ")
 
 
+_OUTER_QUOTES = {"'": "'", '"': '"', "‘": "’", "“": "”"}
+
+
 def _fold_problem_answer(text: str) -> str:
     """Fold a problem answer and drop wrappers that do not change its meaning."""
 
-    text = fold(text).removesuffix(".")
-    quoted = re.fullmatch(r"'([^']*)'", text)
-    if quoted:
-        text = quoted.group(1).strip()
+    text = fold(_strip_period_and_quotes(text))
     # Only drop a currency mark in front of a number, so a bare "php" answer survives.
     text = re.sub(r"^(?:₱|\$|php) ?(?=[-+]?\.?\d)", "", text)
     return text.removeprefix("sudo ")
+
+
+def _strip_period_and_quotes(text: str) -> str:
+    """Drop one final period and one pair of matching outer quotes, in either order."""
+
+    text = text.strip()
+    if text.endswith("."):
+        return _strip_outer_quotes(text[:-1])
+    return _strip_outer_quotes(text).removesuffix(".")
+
+
+def _strip_outer_quotes(text: str) -> str:
+    text = text.strip()
+    if len(text) >= 2 and _OUTER_QUOTES.get(text[0]) == text[-1]:
+        return text[1:-1].strip()
+    return text
 
 
 def _contains_complete_phrase(normalized_answer: str, expected_item: str) -> bool:
