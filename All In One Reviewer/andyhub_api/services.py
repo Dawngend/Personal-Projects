@@ -119,6 +119,14 @@ def _attempt_resolved(attempt: dict | None) -> bool:
     ))
 
 
+def _extra_or_order_feedback(unmatched_entries: list[str]) -> str:
+    if not unmatched_entries:
+        return "Right items, but not in the order asked."
+    if len(unmatched_entries) == 1:
+        return f"One answer does not belong: {unmatched_entries[0]}."
+    return f"{len(unmatched_entries)} answers do not belong: {', '.join(unmatched_entries)}."
+
+
 def safe_card(card: Card) -> QuizCard:
     if card.card_type == "multiple_choice":
         options = decode_card_options(card.options)
@@ -725,6 +733,7 @@ class QuizService:
         expected_answer: str | None = None
         steps: list[str] | None = None
         matched_tier: str | None = None
+        retry_feedback = "Not correct yet; try again or reveal the worked solution."
         if card.card_type == "multiple_choice":
             correct = value == card.correct_answer
         elif card.card_type == "enumeration":
@@ -735,7 +744,9 @@ class QuizService:
             correct = result.correct
             caught = result.caught
             # "Name two" is complete with two items, so nothing is missing then.
-            missed = [] if correct else result.missed
+            missed = [] if result.enough else result.missed
+            if result.enough:
+                retry_feedback = _extra_or_order_feedback(result.unmatched_entries)
         else:
             options = decode_card_options(card.options)
             expected_answer, steps = problem_payload(options, card.correct_answer)
@@ -755,7 +766,7 @@ class QuizService:
         elif complete:
             feedback = "This card is already resolved; your earlier result stands."
         else:
-            feedback = "Not correct yet; try again or reveal the worked solution."
+            feedback = retry_feedback
         return GradeResult(
             correct=correct, complete=complete, feedback=feedback,
             caught_items=caught, missed_items=missed, expected_answer=expected_answer, solution_steps=steps if correct else None,

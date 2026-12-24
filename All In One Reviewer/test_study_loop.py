@@ -613,3 +613,25 @@ def test_problem_card_uses_accepted_answers_and_code_case(api, question, key, va
         "Commands", "module.pdf", "DevNet", [NewCard("problem", question, key, options)],
     )
     assert answer(client, start(client, deck.id), value)["correct"] is correct
+
+
+@pytest.mark.parametrize(
+    ("value", "feedback", "missed"),
+    [
+        ("train, test, loss", "One answer does not belong: loss.", []),
+        ("train, test, loss, epoch", "2 answers do not belong: loss, epoch.", []),
+        ("test, train", "Right items, but not in the order asked.", []),
+        ("train", "Not correct yet; try again or reveal the worked solution.", ["Test", "Deploy"]),
+    ],
+)
+def test_enumeration_feedback_names_an_extra_entry_or_the_wrong_order(api, value, feedback, missed):
+    client, settings = api
+    items = ["Train", "Test", "Deploy"]
+    deck = DeckRepository(settings.database_path).create_with_cards(
+        "Steps", "module.pdf", "ML",
+        [NewCard("enumeration", "Name two steps in order.", json.dumps(items), items)],
+    )
+    graded = answer(client, start(client, deck.id), value)
+    assert graded["correct"] is False
+    assert graded["feedback"] == feedback
+    assert graded["missedItems"] == missed

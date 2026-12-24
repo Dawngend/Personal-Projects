@@ -51,11 +51,15 @@ class EnumerationResult:
     caught: list[str]
     missed: list[str]
     unmatched_entries: list[str]
+    # Enough items were found, so only an extra entry or the order can still be wrong.
+    enough: bool
     correct: bool
 
 
-_LIST_SEPARATOR = re.compile(r"[,;\n]\s*(?:and\b)?", re.IGNORECASE)
+# ", and mode" is one separator, but in "OR, AND, NOT" the word is an entry of its own.
+_LIST_SEPARATOR = re.compile(r"[,;\n]\s*(?:and[ \t]+(?=[^\s,;]))?", re.IGNORECASE)
 _LIST_OR_AND_SEPARATOR = re.compile(r"[,;\n]|\band\b", re.IGNORECASE)
+_MAX_ENTRIES = 60
 _NUMBER_WORDS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6}
 
 
@@ -70,7 +74,7 @@ def grade_enumeration_result(answer: str, items: list[str], question: str = "") 
     """Compare each typed entry with the stored items, one entry per item."""
 
     by_comma = _grade_entries(answer, items, question, _LIST_SEPARATOR)
-    if by_comma.correct:
+    if by_comma.correct or not re.search(r"\band\b", answer, re.IGNORECASE):
         return by_comma
     # "C and gamma" is two entries, while "Track and trace" may be one item.
     by_and = _grade_entries(answer, items, question, _LIST_OR_AND_SEPARATOR)
@@ -91,24 +95,23 @@ def _grade_entries(
     entries = _split_entries(answer, separator)
     one_word_items = all(len(item.split()) == 1 for item in items)
     if one_word_items and not separator.search(answer):
-        entries = fold(answer).split()
+        entries = _drop_final_period(fold(answer)).split()
+    if len(entries) > _MAX_ENTRIES:
+        return EnumerationResult([], items, entries, enough=False, correct=False)
     entries = _rejoin_items(entries, forms, separator)
 
     matches = _match_entries(entries, forms)
     matched = [index for index in matches if index is not None]
     unmatched_entries = [entry for entry, index in zip(entries, matches) if index is None]
-    asks_for_order = re.search(r"\bin (?:the )?order\b", question.casefold())
-    correct = (
-        bool(items)
-        and len(matched) >= needed_item_count(items, question)
-        and not unmatched_entries
-        and (not asks_for_order or matched == sorted(matched))
-    )
+    asks_for_order = re.search(r"\bin (?:the )?order\b", " ".join(question.casefold().split()))
+    enough = bool(items) and len(matched) >= needed_item_count(items, question)
+    in_order = not asks_for_order or matched == sorted(matched)
     return EnumerationResult(
         caught=[item for index, item in enumerate(items) if index in matched],
         missed=[item for index, item in enumerate(items) if index not in matched],
         unmatched_entries=unmatched_entries,
-        correct=correct,
+        enough=enough,
+        correct=enough and not unmatched_entries and in_order,
     )
 
 
@@ -141,9 +144,9 @@ def _split_entries(text: str, separator: re.Pattern[str]) -> list[str]:
 
 
 def _fold_entry(text: str) -> str:
-    """Fold one entry and drop a list number such as `1.` and the final period."""
+    """Fold one entry and drop a list number such as `1.`, the final period and outer quotes."""
 
-    return _drop_final_period(re.sub(r"^\d+[.)] ", "", fold(text)))
+    return _strip_period_and_quotes(re.sub(r"^\d+[.)] ", "", fold(text)))
 
 
 def _rejoin_items(
@@ -188,27 +191,27 @@ def _match_entries(entries: list[str], forms: list[set[str]]) -> list[int | None
     """Give each entry the index of its own item, exact matches first."""
 
     matches: list[int | None] = [None] * len(entries)
+    used: set[int] = set()
     for is_match in (str.__eq__, _starts_with_form):
         for position, entry in enumerate(entries):
-            if matches[position] is None:
-                matches[position] = next(
-                    (
-                        index
-                        for index, item_forms in enumerate(forms)
-                        if index not in matches and any(is_match(entry, form) for form in item_forms)
-                    ),
-                    None,
-                )
+            if matches[position] is not None:
+                continue
+            for index, item_forms in enumerate(forms):
+                if index not in used and any(is_match(entry, form) for form in item_forms):
+                    matches[position] = index
+                    used.add(index)
+                    break
     return matches
 
 
 def _starts_with_form(entry: str, form: str) -> bool:
-    """Accept words added after a term. Numbers and formulas must match in full."""
+    """Accept words added after a term. Numbers, sizes such as `3x2` and formulas must match in full."""
 
-    if not entry.startswith(form + " ") or not re.search(r"[^\W\d_]", form):
+    is_term = re.search(r"[^\W\d_]{2}|^[^\W\d_]$", form) and not re.search(r"[=<>+*^]", form)
+    if not is_term or not entry.startswith(form + " "):
         return False
     added = entry[len(form) + 1 :]
-    return not re.search(r"[=<>+*]", form) and not re.match(r"(?:and|or|not)\b", added)
+    return not re.match(r"(?:and|or|not)\b|[=<>+*/^]|- *(?:\d|\w$)", added)
 
 
 def is_code_blank(question: str, key: str) -> bool:
@@ -231,10 +234,10 @@ def grade_problem_answer(
     normalized_expected = _fold_problem_answer(expected_answer, case_sensitive)
     if "()" not in normalized_expected:
         normalized_answer = normalized_answer.removesuffix("()")
+    if case_sensitive:
+        return ProblemAnswerResult("exact" if normalized_answer == normalized_expected else "fail")
     comparable_answer = _strip_answer_label(normalized_answer)
     comparable_expected = _strip_answer_label(normalized_expected)
-    if case_sensitive:
-        return ProblemAnswerResult("exact" if comparable_answer == comparable_expected else "fail")
 
     # Numbers are read before the folded texts are compared, so a number that only
     # matches once rewritten (such as "−4" or "$527.00") reports the numeric tier.
@@ -251,6 +254,14 @@ def grade_problem_answer(
             return ProblemAnswerResult("numeric")
         return ProblemAnswerResult("fail")
 
+    if normalized_answer == normalized_expected:
+        return ProblemAnswerResult("exact")
+
+    # Lists come first, because the whole of "Q3 = 1; Q3 = 2" also looks like one labelled answer.
+    lists_equal = _number_lists_equal(normalized_answer, normalized_expected, tolerance)
+    if lists_equal is not None:
+        return ProblemAnswerResult("structured" if lists_equal else "fail")
+
     if comparable_answer == comparable_expected:
         return ProblemAnswerResult("exact")
 
@@ -260,9 +271,6 @@ def grade_problem_answer(
         if _structured_equal(structured_answer, structured_expected, tolerance):
             return ProblemAnswerResult("structured")
         return ProblemAnswerResult("fail")
-
-    if _number_lists_equal(normalized_answer, normalized_expected, tolerance):
-        return ProblemAnswerResult("structured")
 
     if _says_short_answer(normalized_answer, normalized_expected):
         return ProblemAnswerResult("exact")
@@ -332,6 +340,8 @@ _KEYBOARD_CHARACTERS = str.maketrans(
 def _to_keyboard(text: str) -> str:
     # Between digits the dot is a multiplication: "2·5" is 10, not 25.
     text = re.sub(r"(?<=\d)\s*·\s*(?=\d)", "*", text)
+    # Digits from other keyboards, such as the full-width "０", become 0-9.
+    text = re.sub(r"[^\D0-9]", lambda digit: str(int(digit.group())), text)
     return text.translate(_KEYBOARD_CHARACTERS)
 
 
@@ -425,19 +435,26 @@ def _says_short_answer(answer: str, key: str) -> bool:
     return any(_contains_answer(answer, phrase) for phrase in [key, *SYNONYMS.get(key, [])])
 
 
+_DENIAL = re.compile(r"\b(?:not|never|cannot|wrong|incorrect|false)\b|n't\b")
+
+
 def _contains_answer(answer: str, phrase: str) -> bool:
-    found = re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", answer)
+    # The hyphen keeps "invertible" out of "non-invertible".
+    found = re.search(rf"(?<![\w-]){re.escape(phrase)}(?![\w-])", answer)
     if found is None:
         return False
-    before = answer[: found.start()]
-    extra_words = re.findall(r"[\w']+", f"{before} {answer[found.end() :]}")
+    before, after = answer[: found.start()], answer[found.end() :]
+    extra_words = re.findall(r"[\w']+", f"{before} {after}")
     if len(extra_words) > 6 or "or" in extra_words:
+        return False
+    # "No solution is not correct" denies the key; "Unfit, not fit" explains it.
+    if _DENIAL.search(before) or _DENIAL.search(re.split(r"[,;]", after)[0]):
         return False
     if phrase in ("yes", "no"):
         # "It has no zero row" does not answer "No", and "yes and no" answers nothing.
         return not before.strip() and not {"yes", "no"} & set(extra_words)
     # In "unique solution, no solution" the key comes second, after another answer.
-    return not re.search(r"[,;]|\b(?:not|no|never|cannot)\b|n't\b", before)
+    return not re.search(r"[,;]|\bno\b", before)
 
 
 _THOUSANDS_COMMA = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
@@ -449,22 +466,29 @@ class _NumberList:
     numbers: list[str]
 
 
-def _number_lists_equal(answer: str, expected: str, tolerance: float) -> bool:
-    """Compare lists such as `5, 92.4`, `y = 2, x = 1` and `(1, 2)` number by number."""
+def _number_lists_equal(answer: str, expected: str, tolerance: float) -> bool | None:
+    """Compare lists such as `5, 92.4`, `y = 2, x = 1` and `(1, 2)` number by number.
+
+    Returns None when one side is not such a list.
+    """
 
     right = _read_number_list(expected)
     if right is None:
-        return False
+        return None
     left = _read_number_list(answer)
     if left is None or len(left.numbers) != len(right.numbers):
         # The commas may belong to the numbers, as in "308,750, 649,000".
         left = _read_number_list(_THOUSANDS_COMMA.sub("", answer))
-    if left is None or len(left.numbers) != len(right.numbers):
+    if left is None:
+        return None
+    if len(left.numbers) != len(right.numbers):
         return False
 
     if None not in left.labels:
         if sorted(left.labels) == sorted(right.labels, key=str):
             left, right = _sort_by_label(left), _sort_by_label(right)
+        elif len(set(left.labels)) < len(left.labels):
+            return False
         elif None in right.labels and all(re.fullmatch(r"[a-z]\d{0,3}", label) for label in left.labels):
             left = _sort_by_label(left)
         elif any(typed != stored and typed in right.labels for typed, stored in zip(left.labels, right.labels)):
@@ -479,6 +503,8 @@ def _read_number_list(value: str) -> _NumberList | None:
     bracketed = re.fullmatch(r"\((.+)\)|\[(.+)\]|<(.+)>", _strip_answer_label(value))
     text = next(filter(None, bracketed.groups())) if bracketed else value
     parts = _split_top_level(text, separators="," if bracketed else ",;")
+    if bracketed and parts is not None and len(parts) == 1:
+        parts = _split_top_level_whitespace(text)
     if parts is None or len(parts) < 2:
         return None
     labels, numbers = zip(*map(_split_answer_label, parts))
@@ -503,20 +529,25 @@ def _sort_by_label(values: _NumberList) -> _NumberList:
 
 def _parse_scalar(value: str) -> Scalar | None:
     normalized = _THOUSANDS_COMMA.sub("", value).strip()
-    # Longer numbers and exponents are not real answers and would overflow or recurse.
-    if not normalized or len(normalized) > 100 or re.search(r"e[+-]?\d{4}", normalized):
+    # Longer numbers and bigger exponents are not real answers and would overflow or recurse.
+    if not normalized or len(normalized) > 100:
         return None
-    complex_value = _parse_complex(normalized)
-    if complex_value is not None:
-        return complex_value
-    return _parse_real_scalar(normalized)
+    if re.search(r"_|e[+-]?\d{3}", re.sub(r"\s", "", normalized)):
+        return None
+    number = _parse_complex(normalized)
+    if number is None:
+        number = _parse_real_scalar(normalized)
+    if number is None or not max(abs(number.real), abs(number.imag)) < 1e150:
+        return None
+    return number
 
 
 def _parse_real_scalar(normalized: str) -> float | None:
     if normalized.endswith("%"):
         percentage = _parse_real_scalar(normalized[:-1])
         return percentage / 100 if percentage is not None else None
-    fraction = re.fullmatch(r"(.+?)\s*/\s*(.+)", normalized)
+    # The first part is greedy, so 6/3/2 is read from the left as (6/3)/2.
+    fraction = re.fullmatch(r"(.+)\s*/\s*(.+)", normalized)
     if fraction:
         numerator = _parse_real_scalar(fraction.group(1))
         denominator = _parse_real_scalar(fraction.group(2))
@@ -574,10 +605,11 @@ def _numbers_close(
     left_text: str,
     right_text: str,
 ) -> bool:
+    # A whole number is exact, so 4 leaves no rounding room for 22/5.
     resolutions = [
         resolution
         for resolution in (_display_resolution(left_text), _display_resolution(right_text))
-        if resolution > 0
+        if 0 < resolution < 1
     ]
     rounding_tolerance = min(resolutions) / 2 if resolutions else 0.0
     if abs(left - right) <= max(tolerance, rounding_tolerance):
@@ -672,13 +704,14 @@ def _parse_structured(value: str, depth: int = 0) -> _StructuredValue | None:
         if any(row is None for row in parsed_rows):
             return None
         return _StructuredValue("sequence", parsed_rows)
-    sequence = _parse_sequence(inner, depth)
+    is_set = opening == "{"
+    sequence = _parse_sequence(inner, depth, is_set)
     if sequence is None:
         return None
-    return _StructuredValue("set" if opening == "{" else "sequence", sequence.items)
+    return _StructuredValue("set" if is_set else "sequence", sequence.items)
 
 
-def _parse_sequence(value: str, depth: int) -> _StructuredValue | None:
+def _parse_sequence(value: str, depth: int, is_set: bool = False) -> _StructuredValue | None:
     parts = _split_top_level(value, separators=",|")
     if parts is None:
         return None
@@ -688,7 +721,9 @@ def _parse_sequence(value: str, depth: int) -> _StructuredValue | None:
             parts = spaced_parts
     items: list[Scalar | _StructuredValue] = []
     for part in parts:
-        part = _strip_answer_label(part)
+        # Order matters in a sequence, so its labels are compared in _number_lists_equal.
+        if is_set:
+            part = _strip_answer_label(part)
         nested = _parse_structured(part, depth + 1)
         if nested is not None:
             items.append(nested)
@@ -786,8 +821,8 @@ _CONSTANT_BASE = re.compile(r"(?<![a-z0-9.])(?:e|[0-9]+(?:\.[0-9]+)?) *$")
 def _is_safe_symbolic_input(value: str) -> bool:
     if len(value) > 200 or not re.fullmatch(r"[a-z0-9 +*/^()\[\]{},.\-]+", value):
         return False
-    # "2 2" is two answers, not 2 times 2.
-    if re.search(r"\. *[a-z]|\d +\d", value):
+    # "2 2" is two answers, not 2 times 2. Writing out a number such as 1e999999999 would never finish.
+    if re.search(r"\. *[a-z]|\d +\d|\de[+-]?\d{3}", value):
         return False
     return all(_is_safe_exponent(value, power) for power in _SYMBOLIC_POWER.finditer(value))
 
@@ -826,9 +861,10 @@ def _symbolic_size(expr: Any) -> int:
 def _symbolic_equivalent(answer: str, expected_answer: str) -> bool:
     if not _is_safe_symbolic_input(answer) or not _is_safe_symbolic_input(expected_answer):
         return False
-    # Letters multiply in any order, so "unift" would equal "unfit".
+    # Letters multiply in any order, so "unift" would equal "unfit". "2zyx" is a real product.
+    is_product = re.search(r"[\d+*/^]", answer) and re.search(r"[\d+*/^]", expected_answer)
     typed_words, key_words = _unknown_words(answer), _unknown_words(expected_answer)
-    if typed_words and key_words and typed_words != key_words:
+    if not is_product and typed_words and key_words and typed_words != key_words:
         return False
 
     try:
@@ -861,7 +897,13 @@ def _symbolic_equivalent(answer: str, expected_answer: str) -> bool:
 
         def equal(actual: Any, expected: Any) -> bool:
             difference = actual - expected
-            if difference.free_symbols:
+            symbols = sorted(difference.free_symbols, key=str)
+            if symbols:
+                # Unequal expressions differ at a sample point. Checking that first avoids a slow simplify.
+                point = {symbol: 1.3 + 0.2 * index for index, symbol in enumerate(symbols)}
+                size = 1 + abs(complex(expected.evalf(subs=point)))
+                if abs(complex(difference.evalf(subs=point))) > 1e-6 * size:
+                    return False
                 return bool(sympy.simplify(difference) == 0)
             return abs(complex(difference.evalf())) <= 1e-9
 
