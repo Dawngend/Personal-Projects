@@ -714,7 +714,10 @@ class QuizService:
                 card_ids = [card.id for card in cards]
         random.SystemRandom().shuffle(card_ids)
         if not card_ids:
-            raise HTTPException(status_code=422, detail={"code": "empty_session", "message": "No cards match this quiz mode"})
+            message = "No cards match this quiz mode"
+            if mode == "due":
+                message = "Nothing is due in this deck today. Use Start all to study every card."
+            raise HTTPException(status_code=422, detail={"code": "empty_session", "message": message})
         return self._view(self.repository.create_session(deck_id, mode, card_ids))
 
     def get(self, session_id: str) -> QuizSession:

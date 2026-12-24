@@ -436,6 +436,18 @@ def test_due_mode_only_includes_started_cards_due_on_or_before_today(api):
     empty = client.post("/api/v1/quiz-sessions", json={"deckId": deck.id, "mode": "due"})
     assert empty.status_code == 422
     assert empty.json()["error"]["code"] == "empty_session"
+    assert empty.json()["error"]["message"] == (
+        "Nothing is due in this deck today. Use Start all to study every card."
+    )
+
+
+@pytest.mark.parametrize("mode", ["all", "missed"])
+def test_empty_non_due_sessions_keep_the_generic_message(api, mode):
+    client, settings = api
+    deck = DeckRepository(settings.database_path).create("Empty", "", "Math")
+    response = client.post("/api/v1/quiz-sessions", json={"deckId": deck.id, "mode": mode})
+    assert response.status_code == 422
+    assert response.json()["error"]["message"] == "No cards match this quiz mode"
 
 
 def test_today_is_read_only_and_lists_only_due_decks_in_descending_count(api):
