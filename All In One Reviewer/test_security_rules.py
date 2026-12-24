@@ -112,6 +112,22 @@ def test_grading_rejects_unsafe_stored_answer(import_sentinel):
 
 
 @pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        ("+".join(f"sin({i}*x)^2+cos({i}*x)^2" for i in range(1, 8)), "7"),
+        ("(x, (x+y)^99)", "(x, (y+x)^99)"),
+    ],
+)
+def test_quiz_rejects_heavy_symbolic_answers_promptly(client, answer, expected):
+    url, card_id = _start_quiz(client, NewCard("problem", "Solve", expected))
+    started = perf_counter()
+    response = client.post(url, json={"cardId": card_id, "answer": {"type": "problem", "value": answer}})
+    assert perf_counter() - started < 3
+    assert response.status_code == 200, response.text
+    assert response.json()["correct"] is False
+
+
+@pytest.mark.parametrize(
     ("answer", "expected", "tier"),
     [
         ("2x+3", "3+2*x", "symbolic"),
