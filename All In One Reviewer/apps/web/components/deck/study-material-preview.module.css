@@ -167,7 +167,10 @@
 
     .formats li + li {
       --stack-offset: -12px;
-      animation: separate auto ease-out both;
+      animation-name: separate;
+      animation-duration: auto;
+      animation-timing-function: ease-out;
+      animation-fill-mode: both;
       animation-timeline: --study-formats;
       animation-range: entry 0% entry 85%;
     }
