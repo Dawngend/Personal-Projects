@@ -15,6 +15,7 @@ import { DeckBriefForm } from "./deck-brief-form";
 import { ModuleDropzone } from "./module-dropzone";
 import { ModuleShelf } from "./module-shelf";
 import { QuestionStyleField } from "./question-style-field";
+import { StudyMaterialPreview } from "./study-material-preview";
 import { GenerationTrace } from "@/components/generation/generation-trace";
 import styles from "./deck-workshop.module.css";
 
@@ -114,6 +115,7 @@ export function DeckWorkshop() {
                 Upload course PDFs or slide decks. Existing uploads stay available for future decks.
               </p>
             </div>
+            <StudyMaterialPreview />
             <ModuleDropzone
               disabled={upload.isPending}
               onFiles={(files) => files.length && upload.mutate(files)}
