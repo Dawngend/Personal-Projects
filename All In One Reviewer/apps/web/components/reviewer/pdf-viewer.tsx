@@ -3,6 +3,17 @@
 import { useEffect, useRef, useState } from "react";
 import styles from "./reviewer-view.module.css";
 
+const PDF_ERROR_MESSAGE = "This PDF could not be rendered.";
+
+function isRenderCancelled(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "name" in error &&
+    error.name === "RenderingCancelledException"
+  );
+}
+
 export function PdfViewer({ url }: { url: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [pageNumber, setPageNumber] = useState(1);
@@ -25,7 +36,7 @@ export function PdfViewer({ url }: { url: string }) {
         setPageCount(document_.numPages);
         setPageNumber(1);
       } catch {
-        if (!cancelled) setError("This PDF could not be rendered.");
+        if (!cancelled) setError(PDF_ERROR_MESSAGE);
       }
     })();
     return () => {
@@ -39,18 +50,28 @@ export function PdfViewer({ url }: { url: string }) {
     const canvas = canvasRef.current;
     if (!document_ || !canvas) return;
     let cancelled = false;
+    let renderTask: import("pdfjs-dist").RenderTask | null = null;
     (async () => {
-      const page = await document_.getPage(pageNumber);
-      if (cancelled) return;
-      const viewport = page.getViewport({ scale: 1.35 });
-      canvas.width = viewport.width;
-      canvas.height = viewport.height;
-      const context = canvas.getContext("2d");
-      if (!context) return;
-      await page.render({ canvasContext: context, viewport }).promise;
+      try {
+        const page = await document_.getPage(pageNumber);
+        if (cancelled) return;
+        const viewport = page.getViewport({ scale: 1.35 });
+        canvas.width = viewport.width;
+        canvas.height = viewport.height;
+        const context = canvas.getContext("2d");
+        if (!context) return;
+        renderTask = page.render({ canvasContext: context, viewport });
+        await renderTask.promise;
+      } catch (caught) {
+        if (cancelled || isRenderCancelled(caught)) return;
+        setError(PDF_ERROR_MESSAGE);
+      } finally {
+        renderTask = null;
+      }
     })();
     return () => {
       cancelled = true;
+      renderTask?.cancel();
     };
   }, [pageNumber, pageCount]);
 
