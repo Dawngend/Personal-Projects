@@ -11,7 +11,8 @@ import styles from "./search.module.css";
 function commitTerm(value: string) {
   const term = value.trim();
   if (term === (new URLSearchParams(window.location.search).get("q") ?? "")) return;
-  window.history.pushState(null, "", term ? `?${new URLSearchParams({ q: term })}` : "/search");
+  // Replace, so Back leaves the search instead of stepping through half-typed words.
+  window.history.replaceState(null, "", term ? `?${new URLSearchParams({ q: term })}` : "/search");
 }
 
 export function SearchPanel() {
