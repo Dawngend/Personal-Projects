@@ -18,6 +18,14 @@ RUN python -m pip install --requirement requirements.deploy.txt
 
 RUN groupadd --gid 1000 andyhub \
     && useradd --uid 1000 --gid andyhub --create-home andyhub
+
+# Course memory needs Chroma's text model. The server runs as its own user id, which has no home to
+# download it into, so the model is part of the image and every user may read it.
+ENV HOME=/home/andyhub
+RUN python -c "from chromadb.utils.embedding_functions import DefaultEmbeddingFunction; DefaultEmbeddingFunction()(['ready'])" \
+    && rm /home/andyhub/.cache/chroma/onnx_models/*/onnx.tar.gz \
+    && chmod -R a+rX /home/andyhub
+
 COPY --chown=andyhub:andyhub . .
 USER andyhub
 
