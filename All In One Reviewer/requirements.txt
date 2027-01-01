@@ -4,6 +4,8 @@ python-multipart==0.0.32
 streamlit
 groq
 chromadb
+# tokenizers 1.0+ breaks Chroma's default embedding model for course memory.
+tokenizers==0.23.1
 pdfplumber
 pytesseract
 Pillow

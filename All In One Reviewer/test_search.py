@@ -21,6 +21,7 @@ def settings(tmp_path):
         extraction_cache_directory=tmp_path / "cache",
         initialize_course_memory=False,
         start_generation_worker=False,
+        owner_key="test-owner-key",
     )
 
 
@@ -88,7 +89,13 @@ def test_notes_and_cards_are_indexed_on_insert_update_and_delete(settings):
         assert [hit["title"] for hit in results["notes"]] == ["Regularization"]
         assert [hit["snippet"] for hit in results["cards"]] == ["How does dropout work?"]
 
-        assert client.delete(f"/api/v1/notes/{note_id}").status_code == 204
+        assert (
+            client.delete(
+                f"/api/v1/notes/{note_id}",
+                headers={"X-AndyHub-Owner-Key": "test-owner-key"},
+            ).status_code
+            == 204
+        )
         with closing(sqlite3.connect(path)) as db, db:
             db.execute("DELETE FROM cards WHERE id = ?", (card.id,))
         assert find(client, "dropout") == {"notes": [], "cards": []}

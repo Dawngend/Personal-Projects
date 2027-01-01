@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 import type { NoteContent } from "@/lib/contracts";
 import { MathText } from "./math-text";
+import { promptOwnerKeyForDelete } from "./owner-key-prompt";
 import styles from "./note-detail.module.css";
 
 function splitNoteBlocks(text: string) {
@@ -108,7 +109,7 @@ export function NoteDetailView({ noteId }: { noteId: number }) {
     retry: false,
   });
   const remove = useMutation({
-    mutationFn: () => api.deleteNote(noteId),
+    mutationFn: (ownerKey: string) => api.deleteNote(noteId, ownerKey),
     onSuccess: () => router.push("/notes"),
   });
 
@@ -142,7 +143,8 @@ export function NoteDetailView({ noteId }: { noteId: number }) {
             type="button"
             className={styles.delete}
             onClick={() => {
-              if (window.confirm(`Delete "${data.title}"? This cannot be undone.`)) remove.mutate();
+              const ownerKey = promptOwnerKeyForDelete(data.title);
+              if (ownerKey) remove.mutate(ownerKey);
             }}
             disabled={remove.isPending}
           >
@@ -150,6 +152,11 @@ export function NoteDetailView({ noteId }: { noteId: number }) {
           </button>
         </nav>
       </header>
+      {remove.isError && (
+        <p className={`${styles.error} ${styles.screenOnly}`} role="alert">
+          {remove.error.message}
+        </p>
+      )}
       <NoteContents content={data.content} />
       <article className={styles.document}>
         <header className={styles.titleBlock}>
@@ -354,9 +361,6 @@ export function NoteDetailView({ noteId }: { noteId: number }) {
           </section>
         )}
       </article>
-      {remove.isError && (
-        <p className={`${styles.error} ${styles.screenOnly}`}>{remove.error.message}</p>
-      )}
     </main>
   );
 }

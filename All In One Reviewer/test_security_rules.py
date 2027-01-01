@@ -422,3 +422,74 @@ def test_job_request_limits_module_count(client, module_id, url, fields):
     response = client.post(url, json={**fields, "moduleIds": [module_id] * 21})
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "validation_error"
+
+
+def _create_test_note(client) -> int:
+    return ApiRepository(client.app.state.settings.database_path).create_note(
+        "Protected notes",
+        "Math",
+        [],
+        {
+            "sections": [
+                {
+                    "heading": "Linearity",
+                    "summary": "Keep this note.",
+                    "key_terms": [],
+                    "properties": [],
+                    "worked_examples": [],
+                    "common_mistakes": [],
+                    "source_refs": [],
+                }
+            ],
+            "formula_sheet": [],
+            "self_check": [],
+            "cram_sheet": [],
+        },
+    )
+
+
+def test_delete_note_requires_matching_owner_key(client_factory):
+    with client_factory(owner_key="owner-secret") as client:
+        note_id = _create_test_note(client)
+
+        for headers in (
+            None,
+            {"X-AndyHub-Owner-Key": ""},
+            {"X-AndyHub-Owner-Key": "wrong-secret"},
+            {"X-AndyHub-Owner-Key": "owner-secre"},
+        ):
+            response = client.delete(f"/api/v1/notes/{note_id}", headers=headers)
+            assert response.status_code == 403
+            body = response.json()
+            assert body["error"]["code"] == "forbidden"
+            assert body["error"]["message"]
+            assert client.get(f"/api/v1/notes/{note_id}").status_code == 200
+
+        deleted = client.delete(
+            f"/api/v1/notes/{note_id}",
+            headers={"X-AndyHub-Owner-Key": "owner-secret"},
+        )
+        assert deleted.status_code == 204
+        assert client.get(f"/api/v1/notes/{note_id}").status_code == 404
+
+
+def test_delete_note_refuses_all_requests_when_owner_key_is_empty(client_factory):
+    with client_factory(owner_key="") as client:
+        note_id = _create_test_note(client)
+
+        for headers in (None, {"X-AndyHub-Owner-Key": ""}, {"X-AndyHub-Owner-Key": "anything"}):
+            response = client.delete(f"/api/v1/notes/{note_id}", headers=headers)
+            assert response.status_code == 403
+            assert response.json()["error"]["code"] == "forbidden"
+            assert client.get(f"/api/v1/notes/{note_id}").status_code == 200
+
+
+def test_settings_defaults_reads_owner_key(monkeypatch):
+    monkeypatch.delenv("ANDYHUB_OWNER_KEY", raising=False)
+    assert Settings.defaults().owner_key == ""
+
+    monkeypatch.setenv("ANDYHUB_OWNER_KEY", "  owner-secret  ")
+    assert Settings.defaults().owner_key == "owner-secret"
+
+    monkeypatch.setenv("ANDYHUB_OWNER_KEY", "   ")
+    assert Settings.defaults().owner_key == ""

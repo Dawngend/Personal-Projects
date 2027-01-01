@@ -53,6 +53,7 @@ class GeneratedNotesTests(unittest.TestCase):
             extraction_cache_directory=root / "cache",
             initialize_course_memory=False,
             start_generation_worker=False,
+            owner_key="test-owner-key",
         )
 
         def dependencies() -> GenerationDependencies:
@@ -153,7 +154,10 @@ class GeneratedNotesTests(unittest.TestCase):
         self.assertIn("formula_sheet", stored)
         self.assertNotIsInstance(stored, str)
 
-        deleted = self.client.delete(f"/api/v1/notes/{note_id}")
+        deleted = self.client.delete(
+            f"/api/v1/notes/{note_id}",
+            headers={"X-AndyHub-Owner-Key": "test-owner-key"},
+        )
         self.assertEqual(deleted.status_code, 204, deleted.text)
         self.assertEqual(self.client.get(f"/api/v1/notes/{note_id}").status_code, 404)
         self.assertEqual(self.client.get("/api/v1/notes").json(), [])

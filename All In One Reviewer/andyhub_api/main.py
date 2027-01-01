@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import hmac
 import json
 import logging
 import os
@@ -12,7 +13,7 @@ import time
 from typing import AsyncIterator, Callable
 from uuid import uuid4
 
-from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi import FastAPI, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
@@ -276,7 +277,15 @@ def create_app(
         return note_service.get(note_id)
 
     @app.delete("/api/v1/notes/{note_id}", status_code=204)
-    def delete_note(note_id: int) -> Response:
+    def delete_note(
+        note_id: int,
+        x_andyhub_owner_key: str | None = Header(default=None, alias="X-AndyHub-Owner-Key"),
+    ) -> Response:
+        if not _has_valid_owner_key(x_andyhub_owner_key, settings.owner_key):
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "forbidden", "message": "Only the owner can delete notes."},
+            )
         note_service.delete(note_id)
         return Response(status_code=204)
 
@@ -305,6 +314,12 @@ def create_app(
         return quiz_service.summary(session_id)
 
     return app
+
+
+def _has_valid_owner_key(provided: str | None, expected: str) -> bool:
+    if not expected or provided is None:
+        return False
+    return hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
 
 
 def _groq_is_configured() -> bool:
