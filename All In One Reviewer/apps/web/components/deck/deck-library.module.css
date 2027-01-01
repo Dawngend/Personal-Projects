@@ -4,7 +4,6 @@
   padding: 24px 0 72px;
 }
 .topline,
-.topline nav,
 .libraryHead {
   display: flex;
   align-items: center;
@@ -22,36 +21,6 @@
 .wordmark span {
   color: var(--orchid-ink);
 }
-.createLink {
-  color: var(--graphite);
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  font-weight: 600;
-  text-decoration: none;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-}
-.createLink span {
-  color: var(--orchid-ink);
-  font-size: 1rem;
-}
-.intro {
-  max-width: 760px;
-  padding: 100px 0 68px;
-}
-.intro h1 {
-  margin: 10px 0 16px;
-  font-family: var(--font-display);
-  font-size: clamp(3rem, 8vw, 6.4rem);
-  line-height: 0.88;
-  letter-spacing: -0.075em;
-}
-.intro > p:last-child {
-  max-width: 570px;
-  color: #4e4b57;
-  font-size: 1.18rem;
-  line-height: 1.5;
-}
 .kicker,
 .mono {
   margin: 0;
@@ -62,14 +31,14 @@
   letter-spacing: 0.11em;
   text-transform: uppercase;
 }
-.library h2 {
+.library h1 {
   margin: 9px 0 8px;
   font-family: var(--font-display);
   font-size: 1.6rem;
   letter-spacing: -0.04em;
 }
 .library {
-  padding-top: 76px;
+  padding-top: 48px;
 }
 .libraryHead {
   border-bottom: 1px solid var(--mist-line);
@@ -93,7 +62,7 @@
   color: var(--orchid-ink);
   font-size: 2rem;
 }
-.empty h3 {
+.empty h2 {
   margin: 10px 0 6px;
   font-family: var(--font-display);
   font-size: 1.7rem;
@@ -110,7 +79,7 @@
 .subject {
   padding-top: 32px;
 }
-.subject > h3 {
+.subject > h2 {
   margin: 0 0 14px;
   color: var(--orchid-ink);
   font-family: var(--font-mono);
@@ -131,7 +100,7 @@
   background: rgba(246, 246, 251, 0.76);
   padding: 20px;
 }
-.deck h4 {
+.deck h3 {
   margin: 24px 0 5px;
   font-family: var(--font-display);
   font-size: 1.35rem;
@@ -159,15 +128,7 @@
   .workspace {
     width: min(100% - 28px, 1120px);
   }
-  .topline nav {
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 8px 12px;
-  }
-  .intro {
-    padding: 72px 0 48px;
-  }
   .library {
-    padding-top: 54px;
+    padding-top: 32px;
   }
 }

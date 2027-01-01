@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
+import type { NoteContent } from "@/lib/contracts";
 import { MathText } from "./math-text";
 import styles from "./note-detail.module.css";
 
@@ -18,7 +19,10 @@ function splitNoteBlocks(text: string) {
     }
 
     const fence = opening[1];
-    const closingFence = new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[\\t ]*(?:\\r?\\n|$)`, "gm");
+    const closingFence = new RegExp(
+      `^ {0,3}${fence[0]}{${fence.length},}[\\t ]*(?:\\r?\\n|$)`,
+      "gm",
+    );
     closingFence.lastIndex = openingFence.lastIndex;
     const closing = closingFence.exec(text);
     blocks.push({
@@ -49,6 +53,53 @@ function NoteText({ children }: { children: string }) {
   );
 }
 
+// A note this long is hard to scan without a table of contents.
+const CONTENTS_MIN_SECTIONS = 3;
+
+/** The id and heading of every top-level part of a note, in page order. */
+export function noteContents(content: NoteContent) {
+  const parts = content.sections.map((section, index) => ({
+    id: `section-${index + 1}`,
+    label: section.heading,
+  }));
+  if (content.cramSheet.length > 0) parts.push({ id: "cram-sheet", label: "Cram sheet" });
+  if (content.formulaSheet.length > 0) parts.push({ id: "formula-sheet", label: "Formula sheet" });
+  if (content.selfCheck.length > 0) parts.push({ id: "self-check", label: "Self-check" });
+  return parts;
+}
+
+function ContentsList({ parts }: { parts: ReturnType<typeof noteContents> }) {
+  return (
+    <ol className={styles.contentsList}>
+      {parts.map((part) => (
+        <li key={part.id}>
+          <a href={`#${part.id}`}>
+            <MathText>{part.label}</MathText>
+          </a>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** At the side on a wide screen, a closed list above the note on a narrow one. */
+export function NoteContents({ content }: { content: NoteContent }) {
+  if (content.sections.length < CONTENTS_MIN_SECTIONS) return null;
+  const parts = noteContents(content);
+  return (
+    <>
+      <details className={`${styles.contentsTop} ${styles.screenOnly}`}>
+        <summary>Contents</summary>
+        <ContentsList parts={parts} />
+      </details>
+      <nav className={`${styles.contentsSide} ${styles.screenOnly}`} aria-label="Contents">
+        <p className={styles.sectionNumber}>Contents</p>
+        <ContentsList parts={parts} />
+      </nav>
+    </>
+  );
+}
+
 export function NoteDetailView({ noteId }: { noteId: number }) {
   const router = useRouter();
   const note = useQuery({
@@ -75,8 +126,9 @@ export function NoteDetailView({ noteId }: { noteId: number }) {
     );
 
   const data = note.data;
+  const hasContents = data.content.sections.length >= CONTENTS_MIN_SECTIONS;
   return (
-    <main className={styles.page}>
+    <main className={`${styles.page} ${hasContents ? styles.withContents : ""}`}>
       <header className={`${styles.header} ${styles.screenOnly}`}>
         <Link href="/" className={styles.wordmark}>
           Andy<span>Hub</span>
@@ -98,6 +150,7 @@ export function NoteDetailView({ noteId }: { noteId: number }) {
           </button>
         </nav>
       </header>
+      <NoteContents content={data.content} />
       <article className={styles.document}>
         <header className={styles.titleBlock}>
           <p className={styles.subject}>{data.subject} · generated notes</p>
@@ -111,7 +164,11 @@ export function NoteDetailView({ noteId }: { noteId: number }) {
         </header>
 
         {data.content.sections.map((section, index) => (
-          <section className={styles.section} key={`${section.heading}-${index}`}>
+          <section
+            className={styles.section}
+            id={`section-${index + 1}`}
+            key={`${section.heading}-${index}`}
+          >
             <p className={styles.sectionNumber}>Section {String(index + 1).padStart(2, "0")}</p>
             <h2>
               <MathText>{section.heading}</MathText>
@@ -240,7 +297,7 @@ export function NoteDetailView({ noteId }: { noteId: number }) {
         ))}
 
         {data.content.cramSheet.length > 0 && (
-          <section className={`${styles.section} ${styles.cramSheet}`}>
+          <section className={`${styles.section} ${styles.cramSheet}`} id="cram-sheet">
             <p className={styles.sectionNumber}>Last look</p>
             <h2>Cram sheet</h2>
             <dl className={styles.definitionGrid}>
@@ -259,7 +316,7 @@ export function NoteDetailView({ noteId }: { noteId: number }) {
         )}
 
         {data.content.formulaSheet.length > 0 && (
-          <section className={styles.section}>
+          <section className={styles.section} id="formula-sheet">
             <p className={styles.sectionNumber}>Reference</p>
             <h2>Formula sheet</h2>
             <div className={styles.formulaTable}>
@@ -279,7 +336,7 @@ export function NoteDetailView({ noteId }: { noteId: number }) {
         )}
 
         {data.content.selfCheck.length > 0 && (
-          <section className={`${styles.section} ${styles.selfCheck}`}>
+          <section className={`${styles.section} ${styles.selfCheck}`} id="self-check">
             <p className={styles.sectionNumber}>Review</p>
             <h2>Self-check</h2>
             <ol>

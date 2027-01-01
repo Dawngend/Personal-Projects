@@ -1,0 +1,60 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import { TodayView } from "../components/today/today-screen";
+import type { DeckSummary, Today } from "../lib/contracts";
+
+vi.mock("@/lib/api", () => ({ api: {} }));
+
+function deck(id: number, name: string, newCards: number): DeckSummary {
+  return {
+    id,
+    name,
+    subject: "Math",
+    modules: [],
+    cardCount: 20,
+    questionTypes: {},
+    totalMisses: 0,
+    progress: { new: newCards, learning: 0, mastered: 0, due: 0 },
+  };
+}
+
+function render(today: Today, decks: DeckSummary[]) {
+  return renderToStaticMarkup(
+    <TodayView
+      today={{ data: today, isLoading: false, isError: false }}
+      decks={decks}
+      onStart={() => {}}
+      starting={false}
+      startError={null}
+    />,
+  );
+}
+
+describe("Today screen", () => {
+  it("lists decks with due cards before decks with new cards", () => {
+    const html = render(
+      {
+        date: "2027-01-01",
+        dueCount: 4,
+        decks: [{ deckId: 1, name: "Calculus", subject: "Math", due: 4 }],
+      },
+      [deck(1, "Calculus", 0), deck(2, "Statistics", 6)],
+    );
+    expect(html.match(/>Start</g)).toHaveLength(1);
+    expect(html).toContain("6 new");
+    expect(html.indexOf("Calculus")).toBeLessThan(html.indexOf("Statistics"));
+  });
+
+  it("shows a calm message and one next step when nothing is due", () => {
+    const html = render({ date: "2027-01-01", dueCount: 0, decks: [] }, []);
+    expect(html).toContain("Nothing is due right now");
+    expect(html).not.toContain(">Start<");
+    expect(html).toContain('href="/decks/new"');
+    expect(html).toContain("Upload your first material");
+  });
+
+  it("points the next step at new cards when a deck has some", () => {
+    const html = render({ date: "2027-01-01", dueCount: 0, decks: [] }, [deck(2, "Statistics", 6)]);
+    expect(html).toContain("Learn new cards in Statistics");
+  });
+});

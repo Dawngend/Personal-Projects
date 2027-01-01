@@ -70,7 +70,7 @@ export function DeckDetail({ deckId }: { deckId: number }) {
         <button type="button" onClick={() => void deck.refetch()}>
           Retry loading deck
         </button>
-        <Link href="/">Return to library</Link>
+        <Link href="/decks">Return to decks</Link>
       </main>
     );
   const data = deck.data;
@@ -90,8 +90,8 @@ export function DeckDetail({ deckId }: { deckId: number }) {
         <Link href="/" className={styles.wordmark}>
           Andy<span>Hub</span>
         </Link>
-        <Link href="/" className={styles.back}>
-          ← Study workspace
+        <Link href="/decks" className={styles.back}>
+          ← Decks
         </Link>
       </header>
       <section className={styles.hero}>

@@ -1,5 +1,5 @@
-import { StudyWorkspace } from "@/components/deck/study-workspace";
+import { TodayScreen } from "@/components/today/today-screen";
 
-export default function WorkspacePage() {
-  return <StudyWorkspace />;
+export default function TodayPage() {
+  return <TodayScreen />;
 }

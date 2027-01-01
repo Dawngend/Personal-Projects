@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { Today } from "@/lib/contracts";
 import styles from "./today-panel.module.css";
@@ -7,19 +8,21 @@ type TodayPanelProps = {
   onStart: (deckId: number) => void;
   starting: boolean;
   startError: string | null;
+  nextStep: { href: string; label: string };
 };
 
 const cards = (count: number) => `${count} ${count === 1 ? "card" : "cards"}`;
 
-function TodayBody({ today, onStart, starting }: Omit<TodayPanelProps, "startError">) {
+function TodayBody({ today, onStart, starting, nextStep }: Omit<TodayPanelProps, "startError">) {
   if (today.isLoading) return <p className={styles.state}>Checking what is due…</p>;
   if (today.isError || !today.data)
     return <p className={styles.error}>The API could not load today&apos;s cards.</p>;
   if (today.data.dueCount === 0)
     return (
-      <p className={styles.state}>
-        Nothing is due today. Pick any deck below to practise, or come back tomorrow.
-      </p>
+      <div className={styles.empty}>
+        <p className={styles.state}>Nothing is due right now. Your reviews are on track.</p>
+        <Link href={nextStep.href}>{nextStep.label}</Link>
+      </div>
     );
   return (
     <ul className={styles.decks}>
@@ -40,14 +43,14 @@ function TodayBody({ today, onStart, starting }: Omit<TodayPanelProps, "startErr
   );
 }
 
-export function TodayPanel({ today, onStart, starting, startError }: TodayPanelProps) {
+export function TodayPanel({ today, onStart, starting, startError, nextStep }: TodayPanelProps) {
   return (
     <section className={styles.today} aria-labelledby="today-title">
       <p className="eyebrow">Today{today.data ? ` · ${today.data.date}` : ""}</p>
-      <h2 id="today-title">
+      <h1 id="today-title">
         {today.data?.dueCount ? `${cards(today.data.dueCount)} due` : "Today"}
-      </h2>
-      <TodayBody today={today} onStart={onStart} starting={starting} />
+      </h1>
+      <TodayBody today={today} onStart={onStart} starting={starting} nextStep={nextStep} />
       {startError && (
         <p className={styles.error} role="alert">
           {startError}

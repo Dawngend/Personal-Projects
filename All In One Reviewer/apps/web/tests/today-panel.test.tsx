@@ -17,7 +17,13 @@ function render(
   startError: string | null = null,
 ) {
   return renderToStaticMarkup(
-    <TodayPanel today={today} onStart={() => {}} starting={false} startError={startError} />,
+    <TodayPanel
+      today={today}
+      onStart={() => {}}
+      starting={false}
+      startError={startError}
+      nextStep={{ href: "/decks", label: "Practise any deck" }}
+    />,
   );
 }
 
@@ -47,7 +53,8 @@ describe("Today panel", () => {
       isLoading: false,
       isError: false,
     });
-    expect(html).toContain("Nothing is due today");
+    expect(html).toContain("Nothing is due right now");
+    expect(html).toContain('href="/decks"');
     expect(html).not.toContain(">Start<");
   });
 

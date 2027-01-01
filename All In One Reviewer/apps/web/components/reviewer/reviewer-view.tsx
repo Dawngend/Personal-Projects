@@ -48,7 +48,9 @@ export function ReviewerView({ moduleId }: { moduleId: string }) {
       (delta) =>
         setLiveMessages((current) =>
           current.map((message) =>
-            message.role === "assistant" ? { ...message, content: message.content + delta } : message,
+            message.role === "assistant"
+              ? { ...message, content: message.content + delta }
+              : message,
           ),
         ),
       () => {
@@ -70,7 +72,7 @@ export function ReviewerView({ moduleId }: { moduleId: string }) {
       <main className={styles.state}>
         <p className="eyebrow">Module unavailable</p>
         <h1>Andy could not find this module.</h1>
-        <Link href="/">Return to library</Link>
+        <Link href="/decks">Return to decks</Link>
       </main>
     );
 
@@ -82,8 +84,8 @@ export function ReviewerView({ moduleId }: { moduleId: string }) {
         <Link href="/" className={styles.wordmark}>
           Andy<span>Hub</span>
         </Link>
-        <Link href="/" className={styles.back}>
-          ← Study workspace
+        <Link href="/decks" className={styles.back}>
+          ← Decks
         </Link>
       </header>
       <p className="eyebrow">Reviewer</p>
@@ -118,7 +120,10 @@ export function ReviewerView({ moduleId }: { moduleId: string }) {
               </p>
             )}
             {messages.map((message) => (
-              <li key={message.id} className={message.role === "user" ? styles.userMessage : styles.assistantMessage}>
+              <li
+                key={message.id}
+                className={message.role === "user" ? styles.userMessage : styles.assistantMessage}
+              >
                 {message.content || (isStreaming ? "…" : "")}
               </li>
             ))}

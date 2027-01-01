@@ -3,7 +3,7 @@
   background: linear-gradient(122deg, var(--mist-paper), var(--orchid-wash));
   padding: 32px;
 }
-.today h2 {
+.today h1 {
   margin: 9px 0 16px;
   font-family: var(--font-display);
   font-size: 1.6rem;
@@ -47,6 +47,7 @@
 }
 .decks button {
   flex: none;
+  min-height: 44px;
   border: 0;
   background: var(--graphite);
   color: var(--mist-paper);
@@ -60,6 +61,14 @@
 }
 .decks button:disabled {
   opacity: 0.6;
+}
+.empty a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-top: 8px;
+  color: var(--orchid-ink);
+  font-weight: 700;
 }
 @media (max-width: 640px) {
   .today {

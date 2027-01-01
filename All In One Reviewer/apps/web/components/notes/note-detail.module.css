@@ -82,6 +82,7 @@
 .section {
   min-width: 0;
   padding-top: 52px;
+  scroll-margin-top: 16px;
 }
 .sectionNumber {
   margin: 0;
@@ -343,6 +344,72 @@
 .error {
   color: var(--error-carmine);
 }
+.contentsList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.contentsList a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  border-bottom: 1px solid var(--mist-line);
+  color: var(--graphite);
+  font-size: 0.92rem;
+  line-height: 1.3;
+  text-decoration: none;
+}
+.contentsList a:hover {
+  color: var(--orchid-ink);
+}
+.contentsTop {
+  margin-top: 24px;
+  border: 1px solid var(--mist-line);
+  background: var(--mist-paper);
+  padding: 0 16px;
+}
+.contentsTop summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--orchid-ink);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.contentsSide {
+  display: none;
+}
+@media (min-width: 1100px) {
+  .withContents {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    column-gap: 32px;
+    width: min(1240px, calc(100% - 40px));
+  }
+  .withContents > .header,
+  .withContents > .error {
+    grid-column: 1 / -1;
+  }
+  .withContents .contentsTop {
+    display: none;
+  }
+  .withContents .contentsSide {
+    display: block;
+    position: sticky;
+    top: 24px;
+    align-self: start;
+    max-height: calc(100vh - 48px);
+    margin-top: 42px;
+    overflow-y: auto;
+  }
+  .contentsSide .sectionNumber {
+    margin: 0 0 8px;
+  }
+}
 @media (max-width: 680px) {
   .page,
   .state {
@@ -371,6 +438,7 @@
     display: none !important;
   }
   .page {
+    display: block;
     width: 100%;
     margin: 0;
     padding: 0;
