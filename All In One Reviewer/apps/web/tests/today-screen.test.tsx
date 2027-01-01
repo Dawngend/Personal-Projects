@@ -70,6 +70,42 @@ describe("Today screen", () => {
     expect(html).not.toContain("New cards to learn");
   });
 
+  it("catches up at 31 due but leaves a deck with 30 due alone and still offers its new cards", () => {
+    const html = render(
+      {
+        date: "2027-01-01",
+        dueCount: 61,
+        decks: [
+          {
+            deckId: 1,
+            name: "Calculus",
+            subject: "Math",
+            due: 31,
+            sessionSize: 30,
+            catchUpDays: 2,
+          },
+          {
+            deckId: 2,
+            name: "Statistics",
+            subject: "Math",
+            due: 30,
+            sessionSize: 30,
+            catchUpDays: 1,
+          },
+        ],
+      },
+      [
+        { ...deck(1, "Calculus", 6), progress: { new: 6, learning: 0, mastered: 0, due: 31 } },
+        { ...deck(2, "Statistics", 4), progress: { new: 4, learning: 0, mastered: 0, due: 30 } },
+      ],
+    );
+    expect(html).toContain("30 of 31 for today. At this pace you catch up in 2 days.");
+    expect(html.match(/At this pace you catch up/g)).toHaveLength(1);
+    expect(html).toContain("New cards to learn");
+    expect(html).toContain("4 new");
+    expect(html).not.toContain("6 new");
+  });
+
   it("shows a calm message and one next step when nothing is due", () => {
     const html = render({ date: "2027-01-01", dueCount: 0, decks: [] }, []);
     expect(html).toContain("Nothing is due right now");

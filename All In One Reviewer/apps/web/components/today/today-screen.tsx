@@ -54,8 +54,11 @@ type TodayViewProps = Omit<Parameters<typeof TodayPanel>[0], "nextStep"> & {
 };
 
 export function TodayView({ decks, ...panel }: TodayViewProps) {
+  // Offer no new cards until we know which decks are behind.
   const behindIds = new Set(panel.today.data?.decks.filter(isBehind).map((deck) => deck.deckId));
-  const decksToLearn = (decks ?? []).filter((deck) => !behindIds.has(deck.id));
+  const decksToLearn = panel.today.data
+    ? (decks ?? []).filter((deck) => !behindIds.has(deck.id))
+    : [];
   return (
     <main className={styles.page}>
       <header className={styles.header}>
