@@ -100,7 +100,9 @@ export function NoteWorkshop({ initialModuleIds, initialSubject, initialTitle }:
           modules={modules.data ?? []}
           selectedModuleIds={selectedModuleIds}
           variant="note"
-          includeSubjectMemory={form.watch("includeSubjectMemory")}
+          includeSubjectMemory={
+            job ? generation.variables?.includeSubjectMemory : form.watch("includeSubjectMemory")
+          }
         />
         <form className={workshop.form} onSubmit={submit}>
           <section>
@@ -145,7 +147,7 @@ export function NoteWorkshop({ initialModuleIds, initialSubject, initialTitle }:
                 {errors.subject && <span className="form-error">{errors.subject.message}</span>}
               </label>
             </div>
-            <label>
+            <label className={workshop.memoryChoice}>
               <input type="checkbox" {...form.register("includeSubjectMemory")} /> Also use earlier
               files from this subject
             </label>

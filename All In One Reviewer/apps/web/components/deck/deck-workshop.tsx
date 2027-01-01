@@ -118,7 +118,9 @@ export function DeckWorkshop() {
           modules={modules.data ?? []}
           selectedModuleIds={selectedModuleIds}
           totalQuestions={totalQuestions}
-          includeSubjectMemory={form.watch("includeSubjectMemory")}
+          includeSubjectMemory={
+            job ? generation.variables?.includeSubjectMemory : form.watch("includeSubjectMemory")
+          }
         />
         <form className={styles.form} onSubmit={submit}>
           <section>
@@ -150,7 +152,7 @@ export function DeckWorkshop() {
               <p>Give the material a useful name, subject, and deliberate amount of practice.</p>
             </div>
             <DeckBriefForm register={form.register} errors={errors} />
-            <label>
+            <label className={styles.memoryChoice}>
               <input type="checkbox" {...form.register("includeSubjectMemory")} /> Also use earlier
               files from this subject
             </label>
