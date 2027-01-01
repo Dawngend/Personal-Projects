@@ -18,8 +18,11 @@ DEFAULT_MEMORY_DIRECTORY = Path(
 )
 
 
+_text_model: Any = None
+
+
 def _reusing_default_embedding() -> Any:
-    """Chroma's default embedding function, but the text model is built only once.
+    """Chroma's default embedding function, but the text model is built once per process.
 
     Chroma's own DefaultEmbeddingFunction creates a new model on every call. This
     subclass keeps its name, so collections already stored as "default" still open.
@@ -29,12 +32,11 @@ def _reusing_default_embedding() -> Any:
     from chromadb.utils.embedding_functions.onnx_mini_lm_l6_v2 import ONNXMiniLM_L6_V2
 
     class ReusingDefaultEmbeddingFunction(DefaultEmbeddingFunction):
-        _model: Any = None
-
         def __call__(self, input: Any) -> Any:
-            if self._model is None:
-                self._model = ONNXMiniLM_L6_V2()
-            return self._model(input)
+            global _text_model
+            if _text_model is None:
+                _text_model = ONNXMiniLM_L6_V2()
+            return _text_model(input)
 
     return ReusingDefaultEmbeddingFunction()
 

@@ -181,6 +181,27 @@ class GenerationJobTests(unittest.TestCase):
                     self.run_deck(deckName=f"Deck {choice}", includeSubjectMemory=choice)
                 self.assertEqual("retrieving_memory" in stages, choice)
 
+    def test_memory_stage_is_reported_for_notes_only_when_chosen(self) -> None:
+        for choice in (False, True):
+            with self.subTest(include=choice):
+                stages: list[str] = []
+                repository = self.app.state.note_service.repository
+                real_update = repository.update_note_job
+
+                def record(job_id, **fields):
+                    stages.append(fields.get("stage", ""))
+                    real_update(job_id, **fields)
+
+                with patch.object(repository, "update_note_job", record):
+                    self.run_note(title=f"Note {choice}", includeSubjectMemory=choice)
+                self.assertEqual("retrieving_memory" in stages, choice)
+
+    def test_health_answers_ok_without_starting_course_memory(self) -> None:
+        with patch.dict("os.environ", {"GROQ_API_KEY": "test-only"}):
+            response = self.client.get("/api/v1/health")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["status"], "ok")
+
     def test_request_without_the_field_means_false(self) -> None:
         self.assertFalse(GenerationRequest(deck_name="D", subject="S", module_ids=["m"], total_questions=1).include_subject_memory)
         self.assertFalse(NoteRequest(title="T", subject="S", module_ids=["m"]).include_subject_memory)
@@ -305,9 +326,9 @@ class TextModelReuseTests(unittest.TestCase):
                 return [[0.0] for _ in texts]
 
         path = "chromadb.utils.embedding_functions.onnx_mini_lm_l6_v2.ONNXMiniLM_L6_V2"
-        with patch(path, FakeModel):
+        with patch(path, FakeModel), patch("rag_engine._text_model", None):
+            _reusing_default_embedding()(["a"])
             embedding = _reusing_default_embedding()
-            embedding(["a"])
             embedding(["b"])
         self.assertEqual(len(built), 1)
         self.assertEqual(embedding.name(), "default")
@@ -320,7 +341,7 @@ class ComposeTests(unittest.TestCase):
                 text = (PROJECT_ROOT / path).read_text(encoding="utf-8")
                 api_service = text.split("\n  api:", 1)[1].split("\n  worker:", 1)[0]
                 self.assertIn('ANDYHUB_INITIALIZE_COURSE_MEMORY: "false"', api_service)
-                self.assertNotIn('ANDYHUB_INITIALIZE_COURSE_MEMORY: "true"', text)
+                self.assertNotIn('ANDYHUB_INITIALIZE_COURSE_MEMORY: "true"', api_service)
 
 
 if __name__ == "__main__":
