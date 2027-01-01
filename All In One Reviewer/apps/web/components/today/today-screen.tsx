@@ -10,10 +10,11 @@ import styles from "./today-screen.module.css";
 
 const NEW_DECK_LIMIT = 5;
 
+/** Newest decks first, so this term's subjects come before finished ones. */
 export function decksWithNewCards(decks: DeckSummary[]) {
   return decks
     .filter((deck) => (deck.progress?.new ?? 0) > 0)
-    .sort((a, b) => (b.progress?.new ?? 0) - (a.progress?.new ?? 0))
+    .sort((a, b) => b.id - a.id)
     .slice(0, NEW_DECK_LIMIT);
 }
 

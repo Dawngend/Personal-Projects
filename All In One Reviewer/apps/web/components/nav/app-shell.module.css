@@ -27,7 +27,7 @@
 }
 
 /* PC: a sidebar on the left. */
-@media (min-width: 821px) {
+@media (min-width: 820.02px) {
   .nav {
     position: fixed;
     inset: 0 auto 0 0;
