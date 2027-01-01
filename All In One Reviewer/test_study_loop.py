@@ -441,7 +441,7 @@ def test_practice_missed_rejects_unknown_and_other_deck_sessions(api):
 @pytest.mark.parametrize("clear_in_return_pass", [False, True])
 def test_missed_selection_clears_only_after_a_first_try_correct(api, clear_in_return_pass):
     client, settings = api
-    deck, _ = make_deck(settings, count=2)
+    deck, _ = make_deck(settings, count=2 if clear_in_return_pass else 1)
     detail_path = f"/api/v1/decks/{deck.id}"
     session = start(client, deck.id)
     missed_id = session["card"]["id"]
