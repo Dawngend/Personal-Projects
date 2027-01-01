@@ -178,6 +178,29 @@ describe("PdfViewer", () => {
     expect(container.querySelector("canvas")).not.toBeNull();
   });
 
+  it("stays within the PDF page bounds when navigation clicks are batched", async () => {
+    createMockPdf();
+    await mountViewer();
+
+    await act(async () => {
+      const next = getButton("Next →");
+      next.click();
+      next.click();
+      next.click();
+    });
+    expect(container.textContent).toContain("Page 3 of 3");
+    expect(getButton("Next →").disabled).toBe(true);
+
+    await act(async () => {
+      const prev = getButton("← Prev");
+      prev.click();
+      prev.click();
+      prev.click();
+    });
+    expect(container.textContent).toContain("Page 1 of 3");
+    expect(getButton("← Prev").disabled).toBe(true);
+  });
+
   it("shows one readable error when getPage rejects", async () => {
     createMockPdf({ failGetPage: new Error("Corrupt page data") });
 

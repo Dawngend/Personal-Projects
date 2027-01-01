@@ -71,7 +71,7 @@ export function PdfViewer({ url }: { url: string }) {
 
   function changePage(offset: number) {
     setError(null);
-    setPageNumber((page) => page + offset);
+    setPageNumber((page) => Math.min(pageCount ?? page, Math.max(1, page + offset)));
   }
 
   if (error === "document") return <p className={styles.pdfError}>{PDF_ERROR_MESSAGE}</p>;
