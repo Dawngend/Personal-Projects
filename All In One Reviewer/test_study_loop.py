@@ -197,7 +197,7 @@ def test_a_card_keeps_returning_after_each_missed_pass(api):
         assert session["requeued"] == 0
         assert session["complete"] is False
     assert answer(client, session)["correct"] is True
-    assert state(settings, card_id) == (2, "2026-12-07", "correct")
+    assert state(settings, card_id) == (1, "2026-12-05", "wrong")
     session = advance(client, session)
     assert session["complete"] is True
     summary = client.get(f"/api/v1/quiz-sessions/{session['id']}/summary").json()
@@ -299,7 +299,27 @@ def test_wrong_resets_box_and_in_card_correction_does_not_schedule(api, initial_
     assert state(settings, cards[0].id) == expected
     session = advance(client, session)
     assert answer(client, session, correct_value)["correct"] is True
-    assert state(settings, cards[0].id) == (2, "2026-12-07", "correct")
+    assert state(settings, cards[0].id) == (1, "2026-12-05", "wrong")
+
+
+def test_straight_back_return_keeps_the_miss(api):
+    client, settings = api
+    deck, cards = make_deck(settings)
+    card_id = cards[0].id
+    set_state(settings, card_id, 3, "2027-01-01", "correct")
+    session = start(client, deck.id, "all")
+    answer(client, session, "3")
+    assert answer(client, session, "4")["complete"] is True
+    missed = (1, "2026-12-05", "wrong")
+    assert state(settings, card_id) == missed
+
+    session = advance(client, session)
+    assert session["card"]["id"] == card_id
+    assert session["currentIndex"] == 1
+    assert answer(client, session, "4")["correct"] is True
+    assert state(settings, card_id) == missed
+    assert advance(client, session)["complete"] is True
+    assert start(client, deck.id, "missed")["totalQuestions"] == 1
 
 
 def test_repeated_solved_answers_and_reveals_do_not_reschedule(api, monkeypatch):
@@ -421,23 +441,28 @@ def test_practice_missed_rejects_unknown_and_other_deck_sessions(api):
 @pytest.mark.parametrize("clear_in_return_pass", [False, True])
 def test_missed_selection_clears_only_after_a_first_try_correct(api, clear_in_return_pass):
     client, settings = api
-    deck, cards = make_deck(settings)
+    deck, _ = make_deck(settings, count=2)
     detail_path = f"/api/v1/decks/{deck.id}"
     session = start(client, deck.id)
+    missed_id = session["card"]["id"]
     answer(client, session, "3")
     answer(client, session)
     assert client.get(detail_path).json()["totalMisses"] == 1
     assert client.get("/api/v1/decks").json()[0]["totalMisses"] == 1
     missed = start(client, deck.id, "missed")
-    assert missed["card"]["id"] == cards[0].id
+    assert missed["card"]["id"] == missed_id
     assert missed["totalQuestions"] == 1
     if clear_in_return_pass:
+        # Answer the other card first so the return is not straight back.
         session = advance(client, session)
+        answer(client, session)
+        session = advance(client, session)
+        assert session["card"]["id"] == missed_id
     else:
         session = missed
     answer(client, session)
-    assert state(settings, cards[0].id)[2] == "correct"
-    assert CardRepository(settings.database_path).get(cards[0].id).times_missed > 0
+    assert state(settings, missed_id)[2] == "correct"
+    assert CardRepository(settings.database_path).get(missed_id).times_missed > 0
     assert client.get(detail_path).json()["totalMisses"] == 0
     assert client.get("/api/v1/decks").json()[0]["totalMisses"] == 0
     empty = client.post("/api/v1/quiz-sessions", json={"deckId": deck.id, "mode": "missed"})
@@ -718,7 +743,7 @@ def test_parallel_submissions_schedule_and_requeue_once_per_pass(api):
     session = advance(client, session)
     with ThreadPoolExecutor(max_workers=6) as pool:
         list(pool.map(lambda _: repository.record_attempt(session["id"], card_id, True), range(6)))
-    assert state(settings, card_id) == (2, "2026-12-07", "correct")
+    assert state(settings, card_id) == (1, "2026-12-05", "wrong")
     assert CardRepository(settings.database_path).get(card_id).times_missed == 1
     assert advance(client, session)["complete"] is True
 

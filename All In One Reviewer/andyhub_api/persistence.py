@@ -412,11 +412,14 @@ class ApiRepository:
             # A late double-submit cannot undo a correct answer or reveal.
             if not first_in_pass and (row[0] == "correct" or (row[3] is None and row[2])):
                 return False
+            # A return right after the miss is answered with the answer still fresh,
+            # so a correct answer there must not promote the card.
+            straight_back = row is not None and row[3] is not None and row[3] == index - 1
             first_miss = not correct and (row is None or row[1] == 0)
             self._save_attempt(connection, session_id, card_id, correct, revealed, index)
             if first_miss:
                 connection.execute("UPDATE cards SET times_missed = times_missed + 1 WHERE id = ?", (card_id,))
-            if first_in_pass:
+            if first_in_pass and not (correct and straight_back):
                 self._schedule_card(connection, card_id, correct)
                 if not correct and session:
                     self._requeue_card(connection, session_id, card_id, order)
