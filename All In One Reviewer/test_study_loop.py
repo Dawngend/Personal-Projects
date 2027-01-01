@@ -422,9 +422,12 @@ def test_practice_missed_rejects_unknown_and_other_deck_sessions(api):
 def test_missed_selection_clears_only_after_a_first_try_correct(api, clear_in_return_pass):
     client, settings = api
     deck, cards = make_deck(settings)
+    detail_path = f"/api/v1/decks/{deck.id}"
     session = start(client, deck.id)
     answer(client, session, "3")
     answer(client, session)
+    assert client.get(detail_path).json()["totalMisses"] == 1
+    assert client.get("/api/v1/decks").json()[0]["totalMisses"] == 1
     missed = start(client, deck.id, "missed")
     assert missed["card"]["id"] == cards[0].id
     assert missed["totalQuestions"] == 1
@@ -435,9 +438,30 @@ def test_missed_selection_clears_only_after_a_first_try_correct(api, clear_in_re
     answer(client, session)
     assert state(settings, cards[0].id)[2] == "correct"
     assert CardRepository(settings.database_path).get(cards[0].id).times_missed > 0
+    assert client.get(detail_path).json()["totalMisses"] == 0
+    assert client.get("/api/v1/decks").json()[0]["totalMisses"] == 0
     empty = client.post("/api/v1/quiz-sessions", json={"deckId": deck.id, "mode": "missed"})
     assert empty.status_code == 422
     assert empty.json()["error"]["code"] == "empty_session"
+
+
+def test_new_mode_only_includes_box_zero_cards(api):
+    client, settings = api
+    deck, (studied, new) = make_deck(settings, count=2)
+    set_state(settings, studied.id, 1, TODAY.isoformat(), "wrong")
+
+    session = start(client, deck.id, "new")
+    assert session["totalQuestions"] == 1
+    assert session["card"]["id"] == new.id
+    answer(client, session)
+    assert advance(client, session)["complete"] is True
+
+    empty = client.post("/api/v1/quiz-sessions", json={"deckId": deck.id, "mode": "new"})
+    assert empty.status_code == 422
+    assert empty.json()["error"]["code"] == "empty_session"
+    assert empty.json()["error"]["message"] == (
+        "There are no new cards in this deck. Use Start all to study every card."
+    )
 
 
 def test_due_mode_only_includes_started_cards_due_on_or_before_today(api):
@@ -569,7 +593,7 @@ def test_schema_initialization_is_idempotent_and_does_not_invent_legacy_history(
         ).fetchone() == (0, None, None)
 
 
-def test_study_counts_include_unknown_types_and_lifetime_misses(api):
+def test_study_counts_include_unknown_types_and_latest_misses(api):
     _, settings = api
     deck = DeckRepository(settings.database_path).create_with_cards(
         "Mixed", "", "Math",
@@ -582,11 +606,11 @@ def test_study_counts_include_unknown_types_and_lifetime_misses(api):
     empty = DeckRepository(settings.database_path).create("Empty", "", "Math")
     repository = CardRepository(settings.database_path)
     cards = repository.list_for_deck(deck.id)
-    repository.increment_miss_count(cards[0].id, 2)
-    repository.increment_miss_count(cards[2].id, 3)
+    set_state(settings, cards[0].id, 2, "2026-12-07", "correct", misses=2)
+    set_state(settings, cards[2].id, 1, "2026-12-05", "wrong", misses=3)
     counts, _ = repository.study_counts_by_deck(TODAY.isoformat())
     assert counts == {
-        deck.id: {"multiple_choice": (2, 2), "custom": (1, 3)},
+        deck.id: {"multiple_choice": (2, 0), "custom": (1, 1)},
     }
     assert empty.id not in counts
 

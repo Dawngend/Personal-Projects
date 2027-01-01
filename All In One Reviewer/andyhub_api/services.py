@@ -727,6 +727,8 @@ class QuizService:
             elif mode == "due":
                 today = study.today().isoformat()
                 card_ids = [card.id for card in cards if card.srs_box > 0 and card.srs_due is not None and card.srs_due <= today]
+            elif mode == "new":
+                card_ids = [card.id for card in cards if card.srs_box == 0]
             else:
                 card_ids = [card.id for card in cards]
         random.SystemRandom().shuffle(card_ids)
@@ -734,6 +736,8 @@ class QuizService:
             message = "No cards match this quiz mode"
             if mode == "due":
                 message = "Nothing is due in this deck today. Use Start all to study every card."
+            elif mode == "new":
+                message = "There are no new cards in this deck. Use Start all to study every card."
             raise HTTPException(status_code=422, detail={"code": "empty_session", "message": message})
         return self._view(self.repository.create_session(deck_id, mode, card_ids))
 

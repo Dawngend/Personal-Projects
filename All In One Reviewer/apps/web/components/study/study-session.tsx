@@ -526,16 +526,26 @@ function StudyCard({
     setScratch(value);
     sessionStorage.setItem(scratchKey, value);
   };
+  const invalidateDeckSummaries = () => {
+    void queryClient.invalidateQueries({ queryKey: ["deck", data.deck.id] });
+    void queryClient.invalidateQueries({ queryKey: ["decks"] });
+  };
   const submit = useMutation({
     mutationFn: (value: string) => api.submitAnswer(sessionId, card.id, { type: card.type, value }),
-    onSuccess: setGrade,
+    onSuccess: (result) => {
+      setGrade(result);
+      invalidateDeckSummaries();
+    },
   });
   const revealSolution = useMutation({
     mutationFn: () => {
       if (card.type !== "problem") throw new Error("No problem card to reveal.");
       return api.revealSolution(sessionId, card.id);
     },
-    onSuccess: setReveal,
+    onSuccess: (result) => {
+      setReveal(result);
+      invalidateDeckSummaries();
+    },
   });
   const advance = useMutation({
     mutationFn: () => api.advanceSession(sessionId),

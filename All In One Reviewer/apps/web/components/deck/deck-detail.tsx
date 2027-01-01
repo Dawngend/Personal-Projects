@@ -117,7 +117,7 @@ export function DeckDetail({ deckId }: { deckId: number }) {
         <div className={styles.actionButtons}>
           <button
             type="button"
-            onClick={() => start.mutate(noDue ? "all" : "due")}
+            onClick={() => start.mutate(noDue ? "new" : "due")}
             disabled={start.isPending || caughtUp}
           >
             {caughtUp ? "Nothing due today" : noDue ? "Start new cards →" : "Start due →"}
@@ -180,7 +180,7 @@ export function DeckDetail({ deckId }: { deckId: number }) {
               This deck is persisted from the listed source modules. Card previews use the API’s
               safe card payloads; answer keys and worked steps are not present here.
             </p>
-            <p className={styles.mono}>Recorded misses: {data.totalMisses}</p>
+            <p className={styles.mono}>Cards missed on latest review: {data.totalMisses}</p>
           </aside>
         </section>
         <section>

@@ -1,4 +1,4 @@
-"""Deck summaries preserve legacy counts without per-deck card queries."""
+"""Deck summaries return card counts, latest misses, and progress without per-deck card queries."""
 
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ class DeckSummaryQueryTests(unittest.TestCase):
         unknown_card = self.cards.list_for_deck(self.unknown_type.id)[0]
         self.cards.increment_miss_count(unknown_card.id, 7)
 
-    def old_summary(self, deck) -> dict:
+    def expected_summary(self, deck) -> dict:
         cards = self.cards.list_for_deck(deck.id)
         return {
             "id": deck.id,
@@ -62,13 +62,13 @@ class DeckSummaryQueryTests(unittest.TestCase):
                 kind: sum(card.card_type == kind for card in cards)
                 for kind in ("multiple_choice", "enumeration", "problem")
             },
-            "totalMisses": sum(card.times_missed for card in cards),
+            "totalMisses": sum(card.last_result == "wrong" for card in cards),
             # These fixture cards were never studied, so every one is new (Phase 2 progress contract).
             "progress": {"new": len(cards), "learning": 0, "mastered": 0, "due": 0},
         }
 
-    def test_list_and_detail_match_old_summaries(self) -> None:
-        expected = [self.old_summary(deck) for deck in self.decks.list()]
+    def test_list_and_detail_match_expected_summaries(self) -> None:
+        expected = [self.expected_summary(deck) for deck in self.decks.list()]
         response = self.client.get("/api/v1/decks")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), expected)
@@ -83,9 +83,9 @@ class DeckSummaryQueryTests(unittest.TestCase):
             "/api/v1/decks", params={"subject": "mAtH", "search": "DECK", "limit": 1},
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), [self.old_summary(self.mixed)])
+        self.assertEqual(response.json(), [self.expected_summary(self.mixed)])
         response = self.client.get("/api/v1/decks", params={"search": "history"})
-        self.assertEqual(response.json(), [self.old_summary(self.empty)])
+        self.assertEqual(response.json(), [self.expected_summary(self.empty)])
 
     def test_detail_includes_cards_with_one_card_load(self) -> None:
         cards = self.cards.list_for_deck(self.mixed.id)
@@ -99,7 +99,7 @@ class DeckSummaryQueryTests(unittest.TestCase):
         with patch("repositories.open_connection", wraps=open_connection) as connections:
             response = self.client.get(f"/api/v1/decks/{self.mixed.id}", params={"include": "cards"})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {**self.old_summary(self.mixed), "cards": expected_cards})
+        self.assertEqual(response.json(), {**self.expected_summary(self.mixed), "cards": expected_cards})
         self.assertLessEqual(connections.call_count, 3)
 
     def test_unknown_deck_returns_404(self) -> None:
@@ -118,7 +118,7 @@ class DeckSummaryQueryTests(unittest.TestCase):
                 f"Extra deck {index}", "Extra.pdf", "Math",
                 [NewCard("problem", "Extra problem", "42")],
             )
-        expected = [self.old_summary(deck) for deck in self.decks.list()]
+        expected = [self.expected_summary(deck) for deck in self.decks.list()]
         with patch("repositories.open_connection", wraps=open_connection) as connections:
             response = self.client.get("/api/v1/decks")
         self.assertEqual(response.status_code, 200)

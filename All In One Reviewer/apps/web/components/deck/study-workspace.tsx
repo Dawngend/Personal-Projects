@@ -88,7 +88,7 @@ export function StudyWorkspace() {
                     <Link href={`/decks/${deck.id}`}>{deck.name}</Link>
                   </h4>
                   <p>
-                    {deck.cardCount} cards · {deck.totalMisses} recorded misses
+                    {deck.cardCount} cards · {deck.totalMisses} missed on latest review
                   </p>
                   {deck.progress && <ProgressBar progress={deck.progress} />}
                   <div>

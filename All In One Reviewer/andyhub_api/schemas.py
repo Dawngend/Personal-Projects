@@ -72,7 +72,7 @@ class DeckSummary(ApiModel):
     module_refs: list[ModuleRef] | None = None
     card_count: int
     question_types: dict[str, int]
-    total_misses: int
+    total_misses: int = Field(description="Number of cards whose latest study result was wrong.")
     progress: DeckProgress
 
 
@@ -236,8 +236,10 @@ class NoteDetail(NoteSummary):
 
 class QuizSessionRequest(ApiModel):
     deck_id: int
-    mode: Literal["all", "missed", "due"] = Field(
-        default="all", description="Missed selects the source session's misses or defaults to latest wrong results; due selects scheduled cards due today."
+    mode: Literal["all", "missed", "due", "new"] = Field(
+        default="all",
+        description="Missed selects the source session's misses or defaults to latest wrong results; "
+        "due selects scheduled cards due today; new selects cards in box 0.",
     )
     from_session_id: str | None = None
 

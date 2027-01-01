@@ -229,12 +229,12 @@ class CardRepository:
     def study_counts_by_deck(
         self, today: str, deck_id: int | None = None
     ) -> tuple[dict[int, dict[str, tuple[int, int]]], dict[int, dict[str, int]]]:
-        """Aggregate legacy type counts and study progress in one card-table scan."""
+        """Aggregate type counts, latest misses, and progress in one card-table scan."""
         where = "" if deck_id is None else " WHERE deck_id = ?"
         parameters = (today,) if deck_id is None else (today, deck_id)
         with self._connection() as connection:
             rows = connection.execute(
-                "SELECT deck_id, type, COUNT(*), SUM(times_missed), "
+                "SELECT deck_id, type, COUNT(*), SUM(CASE WHEN last_result = 'wrong' THEN 1 ELSE 0 END), "
                 "SUM(CASE WHEN srs_box = 0 THEN 1 ELSE 0 END), "
                 "SUM(CASE WHEN srs_box BETWEEN 1 AND 3 THEN 1 ELSE 0 END), "
                 "SUM(CASE WHEN srs_box BETWEEN 4 AND 5 THEN 1 ELSE 0 END), "

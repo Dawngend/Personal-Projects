@@ -10,7 +10,7 @@ vi.mock("@/lib/api", () => ({ api: { startSession: vi.fn().mockResolvedValue({ i
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
 it.each([
-  { progress: { new: 30, learning: 0, mastered: 0, due: 0 }, label: "Start new cards →", mode: "all" },
+  { progress: { new: 29, learning: 1, mastered: 0, due: 0 }, label: "Start new cards →", mode: "new" },
   { progress: { new: 0, learning: 30, mastered: 0, due: 0 }, label: "Nothing due today", mode: null },
   { progress: { new: 29, learning: 1, mastered: 0, due: 1 }, label: "Start due →", mode: "due" },
   { progress: undefined, label: "Start due →", mode: "due" },

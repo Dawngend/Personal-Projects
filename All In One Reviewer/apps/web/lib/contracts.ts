@@ -190,7 +190,7 @@ export const DeckDetailSchema = DeckSchema.extend({
 });
 export type DeckDetail = z.infer<typeof DeckDetailSchema>;
 
-export type SessionMode = "all" | "missed" | "due";
+export type SessionMode = "all" | "missed" | "due" | "new";
 
 export const QuizSessionSchema = z
   .object({
