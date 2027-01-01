@@ -84,7 +84,7 @@ def grade_enumeration_result(answer: str, items: list[str], question: str = "") 
 def needed_item_count(items: list[str], question: str) -> int:
     """How many items the question asks for: `Name two ...` needs two."""
 
-    number = re.search(rf"\b(?:{'|'.join(_NUMBER_WORDS)})\b", question.casefold())
+    number = re.search(rf"(?<!-)\b(?:{'|'.join(_NUMBER_WORDS)})\b(?!-)", question.casefold())
     return min(_NUMBER_WORDS[number.group()], len(items)) if number else len(items)
 
 

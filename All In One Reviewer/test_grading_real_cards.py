@@ -254,6 +254,11 @@ def test_right_enumeration_answers_are_accepted(answer, items, question):
         ("accuracy, accuracy", METRICS, "Name two evaluation metrics."),
         ("accuracy", METRICS, "Name two evaluation metrics."),
         ("data, write, close", ["file.write(data)", "write", "close"], ""),
+        (
+            "prepare, vote",
+            ["Prepare", "Vote", "Commit", "Acknowledge"],
+            "List the steps of the two-phase commit protocol.",
+        ),
         ("", ["Mean"], ""),
         ("", [], ""),
     ],
@@ -273,6 +278,18 @@ def test_enumeration_result_lists_caught_missed_and_unmatched():
 @pytest.mark.parametrize(("question", "needed"), [("Name two.", 2), ("Name six.", 3), ("Name them.", 3)])
 def test_the_question_says_how_many_items_are_needed(question, needed):
     assert needed_item_count(["a", "b", "c"], question) == needed
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "List the steps of the two-phase commit protocol.",
+        "Name the twenty-two amino acids.",
+    ],
+)
+def test_hyphenated_number_words_do_not_shrink_needed_item_count(question):
+    items = ["Prepare", "Vote", "Commit", "Acknowledge"]
+    assert needed_item_count(items, question) == 4
 
 
 @pytest.mark.parametrize(
