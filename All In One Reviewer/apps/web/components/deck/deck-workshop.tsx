@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { api, subscribeToGeneration } from "@/lib/api";
 import {
@@ -65,9 +65,21 @@ export function DeckWorkshop() {
     );
   }, [job?.id, job?.status]);
 
-  const submit = form.handleSubmit((values) =>
+  const busy =
+    upload.isPending ||
+    generation.isPending ||
+    job?.status === "queued" ||
+    job?.status === "running";
+  const submitForm = form.handleSubmit((values) =>
     generation.mutate({ ...values, moduleIds: selectedModuleIds }),
   );
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    if (busy) {
+      event.preventDefault();
+      return;
+    }
+    return submitForm(event);
+  };
   const errors = form.formState.errors;
   return (
     <main className={styles.page}>
@@ -157,14 +169,10 @@ export function DeckWorkshop() {
                   : "Choose one or more modules before generating."}
               </p>
             </div>
-            <button
-              className={styles.generateButton}
-              type="submit"
-              disabled={generation.isPending || job?.status === "running"}
-            >
-              {generation.isPending
-                ? "Queueing generation…"
-                : job?.status === "running"
+            <button className={styles.generateButton} type="submit" disabled={busy}>
+              {upload.isPending
+                ? "Uploading materials…"
+                : busy
                   ? "Generation in progress"
                   : "Generate deck →"}
             </button>
