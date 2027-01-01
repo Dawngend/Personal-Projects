@@ -234,6 +234,22 @@ class NoteDetail(NoteSummary):
     content: NoteContent
 
 
+class SearchResult(ApiModel):
+    id: int
+    title: str
+    subject: str
+    snippet: str
+
+
+class CardSearchResult(SearchResult):
+    deck_id: int
+
+
+class SearchResults(ApiModel):
+    notes: list[SearchResult]
+    cards: list[CardSearchResult]
+
+
 class QuizSessionRequest(ApiModel):
     deck_id: int
     mode: Literal["all", "missed", "due", "new"] = Field(

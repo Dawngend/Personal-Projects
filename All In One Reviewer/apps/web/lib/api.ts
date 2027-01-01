@@ -23,6 +23,7 @@ import {
   type QuizSession,
   RevealResultSchema,
   type RevealResult,
+  SearchResultsSchema,
   SessionSummarySchema,
   type SessionMode,
   type SessionSummary,
@@ -92,6 +93,10 @@ export const api = {
     ),
   getNote: (noteId: number) =>
     request(`/notes/${noteId}`, undefined, (body) => NoteDetailSchema.parse(body)),
+  search: (term: string, signal: AbortSignal) =>
+    request(`/search?${new URLSearchParams({ q: term })}`, { signal }, (body) =>
+      SearchResultsSchema.parse(body),
+    ),
   deleteNote: (noteId: number) => request<void>(`/notes/${noteId}`, { method: "DELETE" }),
   startNoteGeneration: (payload: NoteRequest) =>
     request(

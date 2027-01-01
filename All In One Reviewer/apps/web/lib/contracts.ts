@@ -100,6 +100,21 @@ export const NoteJobSchema = z.object({
 });
 export type NoteJob = z.infer<typeof NoteJobSchema>;
 
+const SearchResultSchema = z
+  .object({
+    id: z.number().int(),
+    title: z.string(),
+    subject: z.string(),
+    snippet: z.string(),
+  })
+  .strict();
+
+export const SearchResultsSchema = z.object({
+  notes: z.array(SearchResultSchema),
+  cards: z.array(SearchResultSchema.extend({ deckId: z.number().int() })),
+});
+export type SearchResult = z.infer<typeof SearchResultSchema>;
+
 const KeyTermSchema = z.object({ term: z.string(), definition: z.string() }).strict();
 const NotePropertySchema = z.object({ name: z.string(), statement: z.string() }).strict();
 const WorkedExampleSchema = z

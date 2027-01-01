@@ -37,10 +37,12 @@ from .schemas import (
     QuizSession,
     QuizSessionRequest,
     RevealResult,
+    SearchResults,
     SessionSummary,
     SubmitAnswer,
     TodayReview,
 )
+from .search import search
 from .services import ALLOWED_UPLOADS, ChatService, DeckService, GenerationService, ModuleService, NoteService, QuizService
 from .settings import Settings
 from .structured_logging import configure_logging, log_event
@@ -260,6 +262,10 @@ def create_app(
                 await asyncio.sleep(0.5)
 
         return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/v1/search", response_model=SearchResults)
+    def search_notes_and_cards(q: str = "") -> SearchResults:
+        return search(settings.database_path, q)
 
     @app.get("/api/v1/notes", response_model=list[NoteSummary])
     def list_notes() -> list[NoteSummary]:

@@ -31,6 +31,9 @@ export function StudyWorkspace() {
           <Link className={styles.createLink} href="/notes">
             Notes
           </Link>
+          <Link className={styles.createLink} href="/search">
+            Search
+          </Link>
           <Link className={styles.createLink} href="/decks/new">
             Create deck <span aria-hidden="true">↗</span>
           </Link>

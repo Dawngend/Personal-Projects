@@ -159,6 +159,11 @@
   .workspace {
     width: min(100% - 28px, 1120px);
   }
+  .topline nav {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px 12px;
+  }
   .intro {
     padding: 72px 0 48px;
   }

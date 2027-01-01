@@ -21,6 +21,7 @@ export function NotesLibrary() {
         </Link>
         <nav aria-label="Notes navigation">
           <Link href="/">Study workspace</Link>
+          <Link href="/search">Search</Link>
           <Link className={styles.primary} href="/notes/new">
             Generate notes ↗
           </Link>

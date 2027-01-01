@@ -13,6 +13,7 @@ from uuid import uuid4
 from repositories import open_connection
 
 from . import study
+from .search import initialize_search
 
 
 @dataclass(frozen=True)
@@ -132,6 +133,7 @@ class ApiRepository:
                 except sqlite3.OperationalError as error:
                     if "duplicate column name" not in str(error):
                         raise
+            initialize_search(connection)
 
     def list_modules(self) -> list[StoredModule]:
         with self._connection() as connection:
