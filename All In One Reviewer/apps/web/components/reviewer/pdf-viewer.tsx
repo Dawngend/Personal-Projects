@@ -5,15 +5,6 @@ import styles from "./reviewer-view.module.css";
 
 const PDF_ERROR_MESSAGE = "This PDF could not be rendered.";
 
-function isRenderCancelled(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "name" in error &&
-    error.name === "RenderingCancelledException"
-  );
-}
-
 export function PdfViewer({ url }: { url: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [pageNumber, setPageNumber] = useState(1);
@@ -62,8 +53,8 @@ export function PdfViewer({ url }: { url: string }) {
         if (!context) return;
         renderTask = page.render({ canvasContext: context, viewport });
         await renderTask.promise;
-      } catch (caught) {
-        if (cancelled || isRenderCancelled(caught)) return;
+      } catch {
+        if (cancelled) return;
         setError(PDF_ERROR_MESSAGE);
       } finally {
         renderTask = null;

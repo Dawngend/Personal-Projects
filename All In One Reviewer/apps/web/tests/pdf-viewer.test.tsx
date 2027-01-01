@@ -98,9 +98,12 @@ function createMockPdf(options?: { failGetPage?: Error }) {
   };
 }
 
-async function flush() {
+async function mountViewer() {
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    root.render(<PdfViewer url="/api/modules/1/file" />);
+  });
+  await act(async () => {
+    await vi.dynamicImportSettled();
   });
 }
 
@@ -137,10 +140,7 @@ describe("PdfViewer", () => {
   it("cancels superseded renders during fast navigation and ends on Page 3 of 3 with no errors", async () => {
     const pdf = createMockPdf();
 
-    await act(async () => {
-      root.render(<PdfViewer url="/api/modules/1/file" />);
-    });
-    await flush();
+    await mountViewer();
 
     expect(pdf.renders).toHaveLength(1);
     const page1Render = pdf.renders[0];
@@ -150,7 +150,6 @@ describe("PdfViewer", () => {
     await act(async () => {
       getButton("Next →").click();
     });
-    await flush();
 
     expect(page1Render.cancel).toHaveBeenCalledTimes(1);
     expect(pdf.renders).toHaveLength(2);
@@ -160,7 +159,6 @@ describe("PdfViewer", () => {
     await act(async () => {
       getButton("Next →").click();
     });
-    await flush();
 
     expect(page2Render.cancel).toHaveBeenCalledTimes(1);
     expect(pdf.renders).toHaveLength(3);
@@ -170,7 +168,6 @@ describe("PdfViewer", () => {
     await act(async () => {
       page3Render.resolve();
     });
-    await flush();
 
     expect(pdf.getMaxActiveRenders()).toBeLessThanOrEqual(1);
     expect(pdf.getActiveRenders()).toBe(0);
@@ -184,10 +181,7 @@ describe("PdfViewer", () => {
   it("shows one readable error when getPage rejects", async () => {
     createMockPdf({ failGetPage: new Error("Corrupt page data") });
 
-    await act(async () => {
-      root.render(<PdfViewer url="/api/modules/1/file" />);
-    });
-    await flush();
+    await mountViewer();
 
     const errors = container.querySelectorAll("p");
     expect(errors).toHaveLength(1);
@@ -197,16 +191,12 @@ describe("PdfViewer", () => {
   it("shows one readable error when render rejects", async () => {
     const pdf = createMockPdf();
 
-    await act(async () => {
-      root.render(<PdfViewer url="/api/modules/1/file" />);
-    });
-    await flush();
+    await mountViewer();
 
     expect(pdf.renders).toHaveLength(1);
     await act(async () => {
       pdf.renders[0].reject(new Error("Canvas drawing failed"));
     });
-    await flush();
 
     const errors = container.querySelectorAll("p");
     expect(errors).toHaveLength(1);
