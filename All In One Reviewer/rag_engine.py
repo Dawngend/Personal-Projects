@@ -8,12 +8,35 @@ from typing import Any
 
 
 DEFAULT_COLLECTION_NAME = "feu_modules"
+# The worker has 480 MB, so embed a few chunks at a time.
+EMBED_BATCH_SIZE = 16
 DEFAULT_MEMORY_DIRECTORY = Path(
     os.environ.get(
         "ANDYHUB_COURSE_MEMORY_DIRECTORY",
         Path(__file__).resolve().parent / "course_brain_db",
     )
 )
+
+
+def _reusing_default_embedding() -> Any:
+    """Chroma's default embedding function, but the text model is built only once.
+
+    Chroma's own DefaultEmbeddingFunction creates a new model on every call. This
+    subclass keeps its name, so collections already stored as "default" still open.
+    """
+
+    from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
+    from chromadb.utils.embedding_functions.onnx_mini_lm_l6_v2 import ONNXMiniLM_L6_V2
+
+    class ReusingDefaultEmbeddingFunction(DefaultEmbeddingFunction):
+        _model: Any = None
+
+        def __call__(self, input: Any) -> Any:
+            if self._model is None:
+                self._model = ONNXMiniLM_L6_V2()
+            return self._model(input)
+
+    return ReusingDefaultEmbeddingFunction()
 
 
 class CourseMemory:
@@ -34,10 +57,9 @@ class CourseMemory:
 
         if chroma_client is None or embedding_function is None:
             import chromadb
-            from chromadb.utils import embedding_functions
 
             chroma_client = chroma_client or chromadb.PersistentClient(path=str(memory_directory))
-            embedding_function = embedding_function or embedding_functions.DefaultEmbeddingFunction()
+            embedding_function = embedding_function or _reusing_default_embedding()
         collection = chroma_client.get_or_create_collection(
             name=DEFAULT_COLLECTION_NAME,
             embedding_function=embedding_function,
@@ -47,10 +69,14 @@ class CourseMemory:
     def add_to_memory(self, module_name: str, subject: str, chunks: list[str]) -> None:
         subject_clean = subject.strip().lower()
         print(f"\n  [Brain] Memorizing {len(chunks)} chunks for subject '{subject_clean}'...")
-        ids = [f"{module_name}_chunk_{i}" for i in range(len(chunks))]
+        ids = [f"{subject_clean}_{module_name}_chunk_{i}" for i in range(len(chunks))]
         metadatas = [{"source": module_name, "subject": subject_clean} for _ in chunks]
         try:
-            self.collection.upsert(documents=chunks, metadatas=metadatas, ids=ids)
+            # A shorter new version must not leave the old version's extra chunks behind.
+            self.collection.delete(where={"$and": [{"source": module_name}, {"subject": subject_clean}]})
+            for start in range(0, len(chunks), EMBED_BATCH_SIZE):
+                end = start + EMBED_BATCH_SIZE
+                self.collection.upsert(documents=chunks[start:end], metadatas=metadatas[start:end], ids=ids[start:end])
             print("  [Brain] Memorization complete!")
         except Exception as exc:
             print(f"  [Brain Error] Failed to save to ChromaDB: {exc}")

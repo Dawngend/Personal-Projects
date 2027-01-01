@@ -21,7 +21,7 @@ from andyhub_api.persistence import ApiRepository
 def _payload(name: str) -> SimpleNamespace:
     return SimpleNamespace(
         deck_name=name, subject="Subject", module_ids=["mod_1"],
-        question_style="mixed", total_questions=10,
+        question_style="mixed", total_questions=10, include_subject_memory=False,
     )
 
 

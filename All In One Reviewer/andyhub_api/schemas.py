@@ -117,6 +117,7 @@ class GenerationRequest(ApiModel):
     module_ids: list[str] = Field(min_length=1, max_length=20)
     question_style: QuestionStyle = "mixed"
     total_questions: int = Field(ge=1, le=100)
+    include_subject_memory: bool = False
 
 
 class GenerationJob(ApiModel):
@@ -136,6 +137,7 @@ class NoteRequest(ApiModel):
     subject: str = Field(min_length=1, max_length=200)
     module_ids: list[str] = Field(min_length=1, max_length=20)
     depth: NoteDepth = "standard"
+    include_subject_memory: bool = False
 
 
 class NoteJob(ApiModel):

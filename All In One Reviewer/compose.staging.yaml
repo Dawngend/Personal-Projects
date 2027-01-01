@@ -24,7 +24,7 @@ services:
     environment:
       <<: *api-environment
       ANDYHUB_START_GENERATION_WORKER: "false"
-      ANDYHUB_INITIALIZE_COURSE_MEMORY: "true"
+      ANDYHUB_INITIALIZE_COURSE_MEMORY: "false"
     secrets:
       - groq_api_key
     volumes: *api-volumes

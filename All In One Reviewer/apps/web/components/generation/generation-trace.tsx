@@ -30,6 +30,7 @@ type Props = {
   selectedModuleIds: string[];
   totalQuestions?: number;
   variant?: "deck" | "note";
+  includeSubjectMemory?: boolean;
 };
 
 export function GenerationTrace({
@@ -38,8 +39,11 @@ export function GenerationTrace({
   selectedModuleIds,
   totalQuestions = 0,
   variant = "deck",
+  includeSubjectMemory = false,
 }: Props) {
-  const stages = traces[variant];
+  const stages = traces[variant].filter(
+    ([stage]) => includeSubjectMemory || stage !== "retrieving_memory",
+  );
   const reducedMotion = useReducedMotion();
   const activeIndex = job ? stages.findIndex(([stage]) => stage === job.stage) : -1;
   const selected = modules.filter((module) => selectedModuleIds.includes(module.id));

@@ -75,6 +75,7 @@ export const NoteRequestSchema = z.object({
   subject: z.string().trim().min(2, "Add a subject."),
   moduleIds: z.array(z.string().startsWith("mod_")).min(1, "Choose at least one module."),
   depth: NoteDepthSchema,
+  includeSubjectMemory: z.boolean(),
 });
 export type NoteRequest = z.infer<typeof NoteRequestSchema>;
 
@@ -299,5 +300,6 @@ export const GenerationRequestSchema = z.object({
   moduleIds: z.array(z.string().startsWith("mod_")).min(1, "Choose at least one module."),
   questionStyle: QuestionStyleSchema,
   totalQuestions: z.number().int().min(1).max(100),
+  includeSubjectMemory: z.boolean(),
 });
 export type GenerationRequest = z.infer<typeof GenerationRequestSchema>;

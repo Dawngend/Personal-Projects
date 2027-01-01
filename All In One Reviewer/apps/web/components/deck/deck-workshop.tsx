@@ -34,6 +34,7 @@ export function DeckWorkshop() {
       moduleIds: [],
       questionStyle: "mixed",
       totalQuestions: 20,
+      includeSubjectMemory: false,
     },
   });
   const upload = useMutation({
@@ -117,6 +118,7 @@ export function DeckWorkshop() {
           modules={modules.data ?? []}
           selectedModuleIds={selectedModuleIds}
           totalQuestions={totalQuestions}
+          includeSubjectMemory={form.watch("includeSubjectMemory")}
         />
         <form className={styles.form} onSubmit={submit}>
           <section>
@@ -148,6 +150,10 @@ export function DeckWorkshop() {
               <p>Give the material a useful name, subject, and deliberate amount of practice.</p>
             </div>
             <DeckBriefForm register={form.register} errors={errors} />
+            <label>
+              <input type="checkbox" {...form.register("includeSubjectMemory")} /> Also use earlier
+              files from this subject
+            </label>
           </section>
           <section>
             <div className={styles.sectionHead}>

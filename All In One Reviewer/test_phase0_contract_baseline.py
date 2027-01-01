@@ -69,12 +69,16 @@ def load_rag_engine_with_fake_chroma():
     class FakeCollection:
         def __init__(self):
             self.upserts: list[dict] = []
+            self.deletes: list[dict] = []
             self.queries: list[dict] = []
             self.query_result = {"documents": [[]], "metadatas": [[{}]]}
             self.query_error: Exception | None = None
 
         def upsert(self, **kwargs):
             self.upserts.append(kwargs)
+
+        def delete(self, **kwargs):
+            self.deletes.append(kwargs)
 
         def query(self, **kwargs):
             self.queries.append(kwargs)
@@ -249,7 +253,7 @@ class DatabaseContractTests(unittest.TestCase):
 
 
 class RagEngineContractTests(unittest.TestCase):
-    def test_memory_upsert_normalizes_subject_and_uses_stable_ids(self):
+    def test_memory_upsert_normalizes_subject_and_uses_stable_subject_scoped_ids(self):
         rag, fake_client = load_rag_engine_with_fake_chroma()
         rag.add_to_memory("Module One", " Linear Algebra ", ["first", "second"])
         self.assertEqual(fake_client.collection_args["name"], "feu_modules")
@@ -259,7 +263,10 @@ class RagEngineContractTests(unittest.TestCase):
                 {"source": "Module One", "subject": "linear algebra"},
                 {"source": "Module One", "subject": "linear algebra"},
             ],
-            "ids": ["Module One_chunk_0", "Module One_chunk_1"],
+            "ids": ["linear algebra_Module One_chunk_0", "linear algebra_Module One_chunk_1"],
+        }])
+        self.assertEqual(fake_client.collection.deletes, [{
+            "where": {"$and": [{"source": "Module One"}, {"subject": "linear algebra"}]},
         }])
 
     def test_context_query_is_subject_scoped_and_formats_source_excerpts(self):

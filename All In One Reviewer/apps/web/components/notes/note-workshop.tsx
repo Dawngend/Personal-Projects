@@ -36,6 +36,7 @@ export function NoteWorkshop({ initialModuleIds, initialSubject, initialTitle }:
       subject: initialSubject,
       moduleIds: initialModuleIds,
       depth: "standard",
+      includeSubjectMemory: false,
     },
   });
   const generation = useMutation({ mutationFn: api.startNoteGeneration, onSuccess: setJob });
@@ -99,6 +100,7 @@ export function NoteWorkshop({ initialModuleIds, initialSubject, initialTitle }:
           modules={modules.data ?? []}
           selectedModuleIds={selectedModuleIds}
           variant="note"
+          includeSubjectMemory={form.watch("includeSubjectMemory")}
         />
         <form className={workshop.form} onSubmit={submit}>
           <section>
@@ -126,7 +128,10 @@ export function NoteWorkshop({ initialModuleIds, initialSubject, initialTitle }:
             <div className={workshop.sectionHead}>
               <p className="eyebrow">02 · Note brief</p>
               <h2>Name the written reviewer</h2>
-              <p>The subject also scopes retrieval to matching course memory.</p>
+              <p>
+                Andy uses only the modules you chose, unless you tick the box below to include
+                earlier files.
+              </p>
             </div>
             <div className={styles.briefGrid}>
               <label>
@@ -140,6 +145,10 @@ export function NoteWorkshop({ initialModuleIds, initialSubject, initialTitle }:
                 {errors.subject && <span className="form-error">{errors.subject.message}</span>}
               </label>
             </div>
+            <label>
+              <input type="checkbox" {...form.register("includeSubjectMemory")} /> Also use earlier
+              files from this subject
+            </label>
           </section>
           <section>
             <div className={workshop.sectionHead}>

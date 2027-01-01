@@ -28,6 +28,7 @@ def payload():
     return SimpleNamespace(
         deck_name="Deck", title="Notes", subject="Math", module_ids=[],
         question_style="mixed", total_questions=3, depth="standard",
+        include_subject_memory=False,
     )
 
 

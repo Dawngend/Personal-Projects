@@ -132,9 +132,10 @@ describe("DeckWorkshop", () => {
     });
     await vi.waitFor(async () => {
       await flush();
-      expect(container.querySelectorAll('input[type="checkbox"]').length).toBe(
-        initialModules.length,
-      );
+      expect(
+        container.querySelectorAll('input[type="checkbox"]:not([name="includeSubjectMemory"])')
+          .length,
+      ).toBe(initialModules.length);
     });
   }
 
@@ -227,6 +228,38 @@ describe("DeckWorkshop", () => {
     await vi.waitFor(async () => {
       await flush();
       expect(mockedApi.startGeneration).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe("earlier files from the subject", () => {
+    async function generateWith(tickBox: boolean) {
+      mockedApi.startGeneration.mockResolvedValue(makeJob("queued"));
+      await renderWorkshop([makeModule("mod_1", "week1.pdf")]);
+      const earlierFiles = container.querySelector<HTMLInputElement>(
+        'input[name="includeSubjectMemory"]',
+      )!;
+      expect(earlierFiles.checked).toBe(false);
+      await act(async () => {
+        container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+        fillBrief();
+        if (tickBox) earlierFiles.click();
+      });
+      await submitForm(container);
+      await vi.waitFor(() => expect(mockedApi.startGeneration).toHaveBeenCalledTimes(1));
+      return mockedApi.startGeneration.mock.calls[0]?.[0];
+    }
+
+    it("is unchecked at first and sends false", async () => {
+      expect(await generateWith(false)).toMatchObject({ includeSubjectMemory: false });
+    });
+
+    it("sends true once the box is ticked", async () => {
+      expect(await generateWith(true)).toMatchObject({ includeSubjectMemory: true });
+    });
+
+    it("labels the box in plain words", async () => {
+      await renderWorkshop([]);
+      expect(container.textContent).toContain("Also use earlier files from this subject");
     });
   });
 

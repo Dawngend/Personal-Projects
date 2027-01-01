@@ -400,6 +400,14 @@ class DeckService:
         return [ModuleRef(id=module.id, filename=module.filename) for module in modules if module is not None]
 
 
+def _remember_chunks(deps: GenerationDependencies, name: str, subject: str, chunks: list[str]) -> None:
+    """Save memory after the deck or note exists; a memory failure must not undo it."""
+    try:
+        deps.add_memory(name, subject, list(chunks))
+    except Exception as exc:
+        log_event(LOGGER, "course_memory_save_failed", service="worker", error_code=type(exc).__name__)
+
+
 class GenerationService:
     def __init__(
         self, settings: Settings, repository: ApiRepository,
@@ -473,7 +481,8 @@ class GenerationService:
             )
             if preparation is None:
                 raise ValueError("No usable text was extracted from the selected modules")
-            self._update_job(job["id"], stage="retrieving_memory", progress=25, message="Preparing subject memory")
+            if job["include_subject_memory"]:
+                self._update_job(job["id"], stage="retrieving_memory", progress=25, message="Preparing subject memory")
             client = deps.create_client()
             raw_cards: list[dict] = []
             per_chunk = -(-job["total_questions"] // len(preparation.chunks))
@@ -482,10 +491,10 @@ class GenerationService:
                     job["id"], stage="generating", progress=25 + int(55 * (index - 1) / len(preparation.chunks)),
                     message=f"Generating questions from module chunk {index} of {len(preparation.chunks)}", cards_received=len(raw_cards),
                 )
-                raw_cards.extend(deps.query_cards(client, chunk + deps.get_context(chunk, job["subject"]), get_andy_prompt(per_chunk, job["question_style"])))
+                context = deps.get_context(chunk, job["subject"]) if job["include_subject_memory"] else ""
+                raw_cards.extend(deps.query_cards(client, chunk + context, get_andy_prompt(per_chunk, job["question_style"])))
                 if index < len(preparation.chunks):
                     deps.sleep(2)
-            deps.add_memory(job["deck_name"], job["subject"], list(preparation.chunks))
             self._update_job(job["id"], stage="validating", progress=85, message="Validating generated cards", cards_received=len(raw_cards))
             valid_cards = validate_generated_cards(raw_cards, job["total_questions"])
             if not valid_cards:
@@ -496,6 +505,7 @@ class GenerationService:
                 valid_cards=valid_cards, persist_deck=deps.persist_deck,
             )
             self.decks.set_module_ids(deck_id, [module.id for module in resolved])
+            _remember_chunks(deps, job["deck_name"], job["subject"], preparation.chunks)
             self._update_job(job["id"], status="complete", stage="complete", progress=100, message="Deck ready", cards_received=len(raw_cards), cards_valid=len(valid_cards), deck_id=deck_id)
             log_event(
                 LOGGER,
@@ -643,7 +653,8 @@ class NoteService:
             )
             if preparation is None:
                 raise ValueError("No usable text was extracted from the selected modules")
-            self._update_job(job["id"], stage="retrieving_memory", progress=25, message="Preparing subject memory")
+            if job["include_subject_memory"]:
+                self._update_job(job["id"], stage="retrieving_memory", progress=25, message="Preparing subject memory")
             client = deps.create_client()
             raw_notes: list[dict] = []
             prompt = get_andy_note_prompt(job["depth"], list(preparation.selected_files))
@@ -657,10 +668,10 @@ class NoteService:
                         if isinstance(item, dict) and isinstance(item.get("sections"), list)
                     ),
                 )
-                raw_notes.append(deps.query_notes(client, chunk + deps.get_context(chunk, job["subject"]), prompt))
+                context = deps.get_context(chunk, job["subject"]) if job["include_subject_memory"] else ""
+                raw_notes.append(deps.query_notes(client, chunk + context, prompt))
                 if index < len(preparation.chunks):
                     deps.sleep(2)
-            deps.add_memory(job["title"], job["subject"], list(preparation.chunks))
             received = sum(
                 len(item.get("sections", [])) for item in raw_notes
                 if isinstance(item, dict) and isinstance(item.get("sections"), list)
@@ -672,6 +683,7 @@ class NoteService:
                 job["title"], job["subject"], [module.id for module in resolved],
                 content.model_dump(mode="json"),
             )
+            _remember_chunks(deps, job["title"], job["subject"], preparation.chunks)
             self._update_job(
                 job["id"], status="complete", stage="complete", progress=100,
                 message="Notes ready", sections_received=received, sections_valid=valid,

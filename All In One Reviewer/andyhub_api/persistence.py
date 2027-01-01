@@ -68,7 +68,8 @@ class ApiRepository:
                     stage TEXT NOT NULL, progress INTEGER NOT NULL DEFAULT 0, message TEXT,
                     cards_received INTEGER NOT NULL DEFAULT 0, cards_valid INTEGER NOT NULL DEFAULT 0,
                     deck_id INTEGER, error TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    include_subject_memory INTEGER NOT NULL DEFAULT 0
                 );
                 CREATE TABLE IF NOT EXISTS notes (
                     id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL,
@@ -84,7 +85,8 @@ class ApiRepository:
                     sections_valid INTEGER NOT NULL DEFAULT 0, note_id INTEGER, error TEXT,
                     attempts INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    include_subject_memory INTEGER NOT NULL DEFAULT 0
                 );
                 CREATE TABLE IF NOT EXISTS quiz_sessions (
                     id TEXT PRIMARY KEY, deck_id INTEGER NOT NULL, mode TEXT NOT NULL, card_order TEXT NOT NULL,
@@ -133,6 +135,16 @@ class ApiRepository:
                 except sqlite3.OperationalError as error:
                     if "duplicate column name" not in str(error):
                         raise
+            for table in ("generation_jobs", "note_jobs"):
+                job_columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+                if "include_subject_memory" not in job_columns:
+                    try:
+                        connection.execute(
+                            f"ALTER TABLE {table} ADD COLUMN include_subject_memory INTEGER NOT NULL DEFAULT 0"
+                        )
+                    except sqlite3.OperationalError as error:
+                        if "duplicate column name" not in str(error):
+                            raise
             initialize_search(connection)
 
     def list_modules(self) -> list[StoredModule]:
@@ -171,7 +183,7 @@ class ApiRepository:
     def create_job(self, payload: Any, *, max_active_jobs: int | None = None) -> str | None:
         fields = (
             payload.deck_name, payload.subject, json.dumps(payload.module_ids),
-            payload.question_style, payload.total_questions,
+            payload.question_style, payload.total_questions, int(payload.include_subject_memory),
         )
         with self._connection() as connection:
             # Lock before looking up a match so concurrent submits cannot both insert.
@@ -179,15 +191,15 @@ class ApiRepository:
             match = connection.execute(
                 "SELECT id FROM generation_jobs WHERE status IN ('queued', 'running') "
                 "AND deck_name = ? AND subject = ? AND module_ids = ? "
-                "AND question_style = ? AND total_questions = ? LIMIT 1",
+                "AND question_style = ? AND total_questions = ? AND include_subject_memory = ? LIMIT 1",
                 fields,
             ).fetchone()
             if match:
                 return match[0]
             job_id = f"gen_{uuid4().hex}"
             cursor = connection.execute(
-                "INSERT INTO generation_jobs (id, deck_name, subject, module_ids, question_style, total_questions, status, stage) "
-                "SELECT ?, ?, ?, ?, ?, ?, 'queued', 'queued' "
+                "INSERT INTO generation_jobs (id, deck_name, subject, module_ids, question_style, total_questions, include_subject_memory, status, stage) "
+                "SELECT ?, ?, ?, ?, ?, ?, ?, 'queued', 'queued' "
                 "WHERE ? IS NULL OR (SELECT COUNT(*) FROM generation_jobs WHERE status IN ('queued', 'running')) < ?",
                 (job_id, *fields, max_active_jobs, max_active_jobs),
             )
@@ -262,20 +274,23 @@ class ApiRepository:
             connection.execute(f"UPDATE generation_jobs SET {assignments} WHERE id = ?", values)
 
     def create_note_job(self, payload: Any, *, max_active_jobs: int | None = None) -> str | None:
-        fields = (payload.title, payload.subject, json.dumps(payload.module_ids), payload.depth)
+        fields = (
+            payload.title, payload.subject, json.dumps(payload.module_ids), payload.depth,
+            int(payload.include_subject_memory),
+        )
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             match = connection.execute(
                 "SELECT id FROM note_jobs WHERE status IN ('queued', 'running') "
-                "AND title = ? AND subject = ? AND module_ids = ? AND depth = ? LIMIT 1",
+                "AND title = ? AND subject = ? AND module_ids = ? AND depth = ? AND include_subject_memory = ? LIMIT 1",
                 fields,
             ).fetchone()
             if match:
                 return match[0]
             job_id = f"notejob_{uuid4().hex}"
             cursor = connection.execute(
-                "INSERT INTO note_jobs (id, title, subject, module_ids, depth, status, stage) "
-                "SELECT ?, ?, ?, ?, ?, 'queued', 'queued' "
+                "INSERT INTO note_jobs (id, title, subject, module_ids, depth, include_subject_memory, status, stage) "
+                "SELECT ?, ?, ?, ?, ?, ?, 'queued', 'queued' "
                 "WHERE ? IS NULL OR (SELECT COUNT(*) FROM note_jobs WHERE status IN ('queued', 'running')) < ?",
                 (job_id, *fields, max_active_jobs, max_active_jobs),
             )
