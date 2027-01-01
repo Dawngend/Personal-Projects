@@ -3,13 +3,15 @@
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { promptOwnerKeyForDelete } from "./owner-key-prompt";
 import styles from "./notes-library.module.css";
 
 export function NotesLibrary() {
   const queryClient = useQueryClient();
   const notes = useQuery({ queryKey: ["notes"], queryFn: api.listNotes });
   const remove = useMutation({
-    mutationFn: api.deleteNote,
+    mutationFn: ({ noteId, ownerKey }: { noteId: number; ownerKey: string }) =>
+      api.deleteNote(noteId, ownerKey),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["notes"] }),
   });
 
@@ -50,6 +52,11 @@ export function NotesLibrary() {
             <Link href="/notes/new">Generate the first notes</Link>
           </div>
         )}
+        {remove.isError && (
+          <p className={styles.error} role="alert">
+            {remove.error.message}
+          </p>
+        )}
         <div className={styles.grid}>
           {notes.data?.map((note) => (
             <article key={note.id}>
@@ -66,8 +73,8 @@ export function NotesLibrary() {
                 <button
                   type="button"
                   onClick={() => {
-                    if (window.confirm(`Delete "${note.title}"? This cannot be undone.`))
-                      remove.mutate(note.id);
+                    const ownerKey = promptOwnerKeyForDelete(note.title);
+                    if (ownerKey) remove.mutate({ noteId: note.id, ownerKey });
                   }}
                   disabled={remove.isPending}
                   aria-label={`Delete ${note.title}`}
@@ -78,7 +85,6 @@ export function NotesLibrary() {
             </article>
           ))}
         </div>
-        {remove.isError && <p className={styles.error}>{remove.error.message}</p>}
       </section>
     </main>
   );

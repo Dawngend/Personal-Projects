@@ -51,8 +51,13 @@ async function request<T>(
     headers: { Accept: "application/json", ...init?.headers },
   });
   const body = await response.json().catch(() => null);
-  if (!response.ok)
-    throw new ApiError(body?.error?.message ?? "AndyHub API is unavailable.", response.status);
+  if (!response.ok) {
+    const fallback =
+      response.status === 403
+        ? "Only the owner can delete notes."
+        : "AndyHub API is unavailable.";
+    throw new ApiError(body?.error?.message ?? fallback, response.status);
+  }
   return parse ? parse(body) : (body as T);
 }
 
@@ -97,7 +102,11 @@ export const api = {
     request(`/search?${new URLSearchParams({ q: term })}`, { signal }, (body) =>
       SearchResultsSchema.parse(body),
     ),
-  deleteNote: (noteId: number) => request<void>(`/notes/${noteId}`, { method: "DELETE" }),
+  deleteNote: (noteId: number, ownerKey: string) =>
+    request<void>(`/notes/${noteId}`, {
+      method: "DELETE",
+      headers: { "X-AndyHub-Owner-Key": ownerKey },
+    }),
   startNoteGeneration: (payload: NoteRequest) =>
     request(
       "/note-jobs",

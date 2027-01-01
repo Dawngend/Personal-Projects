@@ -63,3 +63,40 @@ def test_compose_proxy_and_tunnel_are_staging_only() -> None:
     assert "location /" in proxy
     assert "hostname: staging.andyhub.org" in tunnel
     assert "hostname: andyhub.org" not in tunnel
+
+
+def test_production_requirements_pin_tokenizers_below_one() -> None:
+    from packaging.requirements import Requirement
+    from packaging.version import Version
+
+    lines = (PROJECT_ROOT / "requirements.deploy.txt").read_text(encoding="utf-8").splitlines()
+    requirements = [
+        Requirement(line.split("#", 1)[0].strip())
+        for line in lines
+        if line.split("#", 1)[0].strip()
+    ]
+    tokenizers = [req for req in requirements if req.name.lower() == "tokenizers"]
+    assert len(tokenizers) == 1
+    specifier = tokenizers[0].specifier
+    assert specifier, "tokenizers must be pinned below 1.0"
+    assert any(
+        spec.operator == "==" and Version(spec.version) < Version("1.0")
+        for spec in specifier
+    )
+    assert Version("1.0.0") not in specifier
+    assert Version("1.0.1") not in specifier
+
+
+def test_owner_key_setting_is_configured_for_production_and_example_env() -> None:
+    production_compose = (
+        PROJECT_ROOT / "deploy/production/compose.production.yaml"
+    ).read_text(encoding="utf-8")
+    example_env = (
+        PROJECT_ROOT / "deploy/staging/.env.staging.example"
+    ).read_text(encoding="utf-8")
+
+    assert "ANDYHUB_OWNER_KEY: ${ANDYHUB_OWNER_KEY:-}" in production_compose
+    assert "ANDYHUB_OWNER_KEY=" in example_env
+    for line in example_env.splitlines():
+        if line.startswith("ANDYHUB_OWNER_KEY="):
+            assert line == "ANDYHUB_OWNER_KEY="
