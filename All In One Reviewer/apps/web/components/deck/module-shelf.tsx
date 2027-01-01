@@ -28,9 +28,6 @@ export function ModuleShelf({ modules, selected, onChange }: Props) {
                   )
                 }
               />
-              <span className="module-mark" aria-hidden="true">
-                {checked ? "●" : "○"}
-              </span>
               <span>
                 <strong>{module.filename}</strong>
                 <small>

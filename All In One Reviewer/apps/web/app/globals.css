@@ -182,18 +182,23 @@ button {
 }
 .module-shelf label {
   display: grid;
-  grid-template-columns: 16px 14px 1fr auto;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
   gap: 10px;
   align-items: center;
   padding: 12px;
   cursor: pointer;
 }
 .module-shelf input {
-  position: absolute;
-  opacity: 0;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--orchid-ink);
 }
-.module-mark {
-  color: var(--orchid-ink);
+.module-shelf input:focus-visible {
+  outline-color: var(--orchid-ink);
+}
+.module-shelf strong {
+  overflow-wrap: anywhere;
 }
 .module-shelf strong,
 .module-shelf small {
@@ -210,6 +215,7 @@ button {
   color: #665f6d;
   font-family: var(--font-mono);
   font-size: 0.65rem;
+  white-space: nowrap;
 }
 .module-reviewer-link {
   display: block;
@@ -435,12 +441,6 @@ button {
   .brief-grid,
   .style-grid {
     grid-template-columns: 1fr;
-  }
-  .module-shelf label {
-    grid-template-columns: 16px 14px 1fr;
-  }
-  .module-shelf code {
-    grid-column: 3;
   }
   .reasoning-gutter {
     grid-template-columns: 1fr;
