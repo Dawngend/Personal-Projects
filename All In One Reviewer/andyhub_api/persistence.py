@@ -169,14 +169,27 @@ class ApiRepository:
         return module
 
     def create_job(self, payload: Any, *, max_active_jobs: int | None = None) -> str | None:
-        job_id = f"gen_{uuid4().hex}"
+        fields = (
+            payload.deck_name, payload.subject, json.dumps(payload.module_ids),
+            payload.question_style, payload.total_questions,
+        )
         with self._connection() as connection:
-            # Check capacity in the INSERT so concurrent submissions cannot overbook the queue.
+            # Lock before looking up a match so concurrent submits cannot both insert.
+            connection.execute("BEGIN IMMEDIATE")
+            match = connection.execute(
+                "SELECT id FROM generation_jobs WHERE status IN ('queued', 'running') "
+                "AND deck_name = ? AND subject = ? AND module_ids = ? "
+                "AND question_style = ? AND total_questions = ? LIMIT 1",
+                fields,
+            ).fetchone()
+            if match:
+                return match[0]
+            job_id = f"gen_{uuid4().hex}"
             cursor = connection.execute(
                 "INSERT INTO generation_jobs (id, deck_name, subject, module_ids, question_style, total_questions, status, stage) "
                 "SELECT ?, ?, ?, ?, ?, ?, 'queued', 'queued' "
                 "WHERE ? IS NULL OR (SELECT COUNT(*) FROM generation_jobs WHERE status IN ('queued', 'running')) < ?",
-                (job_id, payload.deck_name, payload.subject, json.dumps(payload.module_ids), payload.question_style, payload.total_questions, max_active_jobs, max_active_jobs),
+                (job_id, *fields, max_active_jobs, max_active_jobs),
             )
         return job_id if cursor.rowcount else None
 
@@ -249,13 +262,22 @@ class ApiRepository:
             connection.execute(f"UPDATE generation_jobs SET {assignments} WHERE id = ?", values)
 
     def create_note_job(self, payload: Any, *, max_active_jobs: int | None = None) -> str | None:
-        job_id = f"notejob_{uuid4().hex}"
+        fields = (payload.title, payload.subject, json.dumps(payload.module_ids), payload.depth)
         with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            match = connection.execute(
+                "SELECT id FROM note_jobs WHERE status IN ('queued', 'running') "
+                "AND title = ? AND subject = ? AND module_ids = ? AND depth = ? LIMIT 1",
+                fields,
+            ).fetchone()
+            if match:
+                return match[0]
+            job_id = f"notejob_{uuid4().hex}"
             cursor = connection.execute(
                 "INSERT INTO note_jobs (id, title, subject, module_ids, depth, status, stage) "
                 "SELECT ?, ?, ?, ?, ?, 'queued', 'queued' "
                 "WHERE ? IS NULL OR (SELECT COUNT(*) FROM note_jobs WHERE status IN ('queued', 'running')) < ?",
-                (job_id, payload.title, payload.subject, json.dumps(payload.module_ids), payload.depth, max_active_jobs, max_active_jobs),
+                (job_id, *fields, max_active_jobs, max_active_jobs),
             )
         return job_id if cursor.rowcount else None
 

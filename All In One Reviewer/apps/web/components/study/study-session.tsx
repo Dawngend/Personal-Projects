@@ -518,6 +518,11 @@ function StudyCard({
   const [reveal, setReveal] = useState<RevealResult | null>(null);
   const [missedChoices, setMissedChoices] = useState<string[]>([]);
   const [correctChoice, setCorrectChoice] = useState<string | null>(null);
+  const [queueCounts, setQueueCounts] = useState<Pick<
+    QuizSession,
+    "totalQuestions" | "requeued"
+  > | null>();
+  const { totalQuestions, requeued } = queueCounts ?? data;
   const saveAnswer = (value: string) => {
     setAnswer(value);
     sessionStorage.setItem(answerKey, value);
@@ -530,11 +535,20 @@ function StudyCard({
     void queryClient.invalidateQueries({ queryKey: ["deck", data.deck.id] });
     void queryClient.invalidateQueries({ queryKey: ["decks"] });
   };
+  const refreshQueueCounts = async () => {
+    setQueueCounts(null);
+    const session = await api.getSession(sessionId).catch(() => null);
+    if (session) {
+      const { totalQuestions, requeued } = session;
+      setQueueCounts({ totalQuestions, requeued });
+    }
+  };
   const submit = useMutation({
     mutationFn: (value: string) => api.submitAnswer(sessionId, card.id, { type: card.type, value }),
-    onSuccess: (result) => {
+    onSuccess: async (result) => {
       setGrade(result);
       invalidateDeckSummaries();
+      if (!result.correct || queueCounts === null) await refreshQueueCounts();
     },
   });
   const revealSolution = useMutation({
@@ -542,9 +556,10 @@ function StudyCard({
       if (card.type !== "problem") throw new Error("No problem card to reveal.");
       return api.revealSolution(sessionId, card.id);
     },
-    onSuccess: (result) => {
+    onSuccess: async (result) => {
       setReveal(result);
       invalidateDeckSummaries();
+      await refreshQueueCounts();
     },
   });
   const advance = useMutation({
@@ -584,19 +599,17 @@ function StudyCard({
         role="progressbar"
         aria-label="Session progress"
         aria-valuemin={0}
-        aria-valuemax={data.totalQuestions}
+        aria-valuemax={totalQuestions}
         aria-valuenow={data.currentIndex}
       >
-        <div style={{ width: `${(data.currentIndex / data.totalQuestions) * 100}%` }} />
+        <div style={{ width: `${(data.currentIndex / totalQuestions) * 100}%` }} />
       </div>
-      {Boolean(data.requeued) && (
-        <p className={styles.comingBack}>{data.requeued} coming back</p>
-      )}
+      {Boolean(requeued) && <p className={styles.comingBack}>{requeued} coming back</p>}
       <div className={styles.studyGrid}>
         <SessionProgress
           card={card}
           index={data.currentIndex}
-          total={data.totalQuestions}
+          total={totalQuestions}
           grade={grade}
           reveal={reveal}
         />
@@ -659,9 +672,11 @@ function StudyCard({
             >
               {advancing
                 ? "Advancing…"
-                : data.currentIndex + 1 === data.totalQuestions
-                  ? "View session summary →"
-                  : "Next question →"}
+                : queueCounts === null
+                  ? "Continue →"
+                  : data.currentIndex + 1 === totalQuestions
+                    ? "View session summary →"
+                    : "Next question →"}
             </button>
           )}
           {advance.isError && (

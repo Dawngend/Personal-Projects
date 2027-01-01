@@ -20,7 +20,7 @@ from andyhub_api.persistence import ApiRepository
 from andyhub_api.settings import Settings
 from extractor import extract_text_from_pdf, extract_text_from_pptx, process_module_file_v2
 from grading import _symbolic_equivalent, grade_problem_answer
-from repositories import DeckRepository, NewCard
+from repositories import DeckRepository, NewCard, open_connection
 
 
 PDF = "application/pdf"
@@ -346,34 +346,47 @@ def test_job_reports_pdf_page_limit(client, module_id, monkeypatch, url, fields)
     assert not list(state.settings.extraction_cache_directory.glob("*.txt"))
 
 
-def test_generation_and_note_queues_have_independent_caps(client_factory):
+@pytest.mark.parametrize("terminal_status", ["complete", "failed"])
+def test_generation_and_note_queues_have_independent_caps(client_factory, terminal_status):
     with client_factory(max_active_jobs=2) as client:
         module_id = _upload_pdf_module(client)
-        repository = ApiRepository(client.app.state.settings.database_path)
-
-        for url, fields in JOB_REQUESTS:
-            payload = {**fields, "moduleIds": [module_id]}
-            for _ in range(2):
-                response = client.post(url, json=payload)
-                assert response.status_code == 202
-                assert response.json()["status"] == "queued"
-            response = client.post(url, json=payload)
-            assert response.status_code == 429
-            assert response.json()["error"]["code"] == "queue_full"
-
-        transitions = [
-            (repository.claim_next_job, repository.update_job, "complete"),
-            (repository.claim_next_note_job, repository.update_note_job, "failed"),
+        database_path = client.app.state.settings.database_path
+        repository = ApiRepository(database_path)
+        queues = [
+            ("generation_jobs", {"totalQuestions": 2}, repository.update_job),
+            ("note_jobs", {"depth": "deep"}, repository.update_note_job),
         ]
-        for (url, fields), (claim, update, terminal_status) in zip(JOB_REQUESTS, transitions):
+        pending = []
+        for (url, fields), (table, variation, update) in zip(JOB_REQUESTS, queues):
             payload = {**fields, "moduleIds": [module_id]}
-            running_job = claim()
-            response = client.post(url, json=payload)
+            first = client.post(url, json=payload)
+            assert first.status_code == 202
+            job_id = first.json()["id"]
+            repeat = client.post(url, json=payload)
+            assert repeat.status_code == 202
+            assert repeat.json()["id"] == job_id
+            with open_connection(database_path) as connection:
+                assert connection.execute(f"SELECT id FROM {table}").fetchall() == [(job_id,)]
+
+            different = client.post(url, json={**payload, **variation})
+            assert different.status_code == 202
+            assert different.json()["id"] != job_id
+            response = client.post(url, json={**payload, "subject": "Physics"})
             assert response.status_code == 429
             assert response.json()["error"]["code"] == "queue_full"
+            pending.append((url, payload, update, job_id))
 
-            update(running_job["id"], status=terminal_status)
-            assert client.post(url, json=payload).status_code == 202
+        for url, payload, update, job_id in pending:
+            update(job_id, status="running")
+            repeat = client.post(url, json=payload)
+            assert repeat.status_code == 202
+            assert repeat.json()["id"] == job_id
+            assert repeat.json()["status"] == "running"
+
+            update(job_id, status=terminal_status)
+            restarted = client.post(url, json=payload)
+            assert restarted.status_code == 202
+            assert restarted.json()["id"] != job_id
 
 
 def test_tutor_rate_limit_is_shared_and_slides(client_factory, monkeypatch):

@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   getSession: vi.fn(),
   submitAnswer: vi.fn(),
   advanceSession: vi.fn(),
+  revealSolution: vi.fn(),
   getSessionSummary: vi.fn(),
   startSession: vi.fn(),
 }));
@@ -103,6 +104,62 @@ it("restores both drafts on reload but starts empty when the same card returns",
   });
   expect(answer().value).toBe("");
   expect(scratch().value).toBe("");
+});
+
+it.each(["retry", "reveal"])("labels advances after a %s", async (action) => {
+  const last = {
+    ...session,
+    currentIndex: 1,
+    card: { id: 2, type: "problem", question: "2 + 2?" },
+  };
+  const updated = { ...last, totalQuestions: 3, requeued: 1 };
+  mocks.getSession.mockResolvedValueOnce(session).mockResolvedValue(updated);
+  mocks.advanceSession
+    .mockResolvedValueOnce(last)
+    .mockResolvedValueOnce({ ...updated, currentIndex: 2, requeued: 0 });
+  mocks.revealSolution.mockResolvedValue({ expectedAnswer: "4", solutionSteps: [] });
+
+  await mount();
+  await press("1");
+  await press("Enter");
+  const answer = () => container.querySelector<HTMLInputElement>("#problem-answer")!;
+  const enterAnswer = async (value: string) => {
+    await act(async () => {
+      Reflect.set(HTMLInputElement.prototype, "value", value, answer());
+      answer().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  await enterAnswer("3");
+  if (action === "retry") {
+    mocks.submitAnswer.mockResolvedValueOnce({
+      correct: false,
+      complete: false,
+      feedback: "Try again.",
+    });
+    await press("Enter", answer());
+    expect(container.textContent).toContain("Try again.");
+    expect(answer().value).toBe("3");
+    await enterAnswer("4");
+    await press("Enter", answer());
+    expect(container.textContent).toContain("Right.");
+    expect(answer().value).toBe("4");
+  } else {
+    const reveal = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "Reveal worked solution",
+    )!;
+    await act(async () => reveal.click());
+    await act(async () => sleep(0));
+    expect(container.textContent).toContain("Worked solution revealed.");
+    expect(answer().value).toBe("3");
+  }
+
+  expect(container.textContent).toContain("Next question →");
+  expect(container.textContent).not.toContain("View session summary");
+  await press("Enter");
+  expect(answer().value).toBe("");
+  await enterAnswer("4");
+  await press("Enter", answer());
+  expect(container.textContent).toContain("View session summary →");
 });
 
 describe("study session keyboard", () => {

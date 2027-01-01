@@ -188,18 +188,42 @@ describe("PdfViewer", () => {
     expect(errors[0].textContent).toBe("This PDF could not be rendered.");
   });
 
-  it("shows one readable error when render rejects", async () => {
+  it("keeps navigation available when page 2 cannot be drawn and renders page 3", async () => {
     const pdf = createMockPdf();
-
     await mountViewer();
 
-    expect(pdf.renders).toHaveLength(1);
     await act(async () => {
-      pdf.renders[0].reject(new Error("Canvas drawing failed"));
+      pdf.renders[0].resolve();
+      getButton("Next →").click();
+    });
+    await act(async () => {
+      pdf.renders[1].reject(new Error("Canvas drawing failed"));
     });
 
-    const errors = container.querySelectorAll("p");
-    expect(errors).toHaveLength(1);
-    expect(errors[0].textContent).toBe("This PDF could not be rendered.");
+    expect(container.textContent).toContain("Page 2 of 3");
+    expect(container.querySelector("[role=alert]")?.textContent).toBe(
+      "This PDF could not be rendered.",
+    );
+    expect(getButton("Next →").disabled).toBe(false);
+    await act(async () => {
+      getButton("Next →").click();
+    });
+    expect(container.querySelector("[role=alert]")).toBeNull();
+    await act(async () => {
+      expect(pdf.renders[2].pageNumber).toBe(3);
+      pdf.renders[2].resolve();
+    });
+    expect(container.textContent).toContain("Page 3 of 3");
+    expect(container.querySelector("canvas")).not.toBeNull();
+  });
+
+  it("shows only the file error when the PDF cannot be opened", async () => {
+    getDocumentMock.mockImplementation(() => ({
+      promise: Promise.reject(new Error("Invalid PDF")),
+    }));
+    await mountViewer();
+
+    expect(container.textContent).toBe("This PDF could not be rendered.");
+    expect(container.querySelector("button, canvas")).toBeNull();
   });
 });

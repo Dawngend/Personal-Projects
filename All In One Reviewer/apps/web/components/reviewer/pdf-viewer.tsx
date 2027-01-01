@@ -9,7 +9,7 @@ export function PdfViewer({ url }: { url: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [pageNumber, setPageNumber] = useState(1);
   const [pageCount, setPageCount] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<"document" | "page" | null>(null);
   const documentRef = useRef<import("pdfjs-dist").PDFDocumentProxy | null>(null);
 
   useEffect(() => {
@@ -27,7 +27,7 @@ export function PdfViewer({ url }: { url: string }) {
         setPageCount(document_.numPages);
         setPageNumber(1);
       } catch {
-        if (!cancelled) setError(PDF_ERROR_MESSAGE);
+        if (!cancelled) setError("document");
       }
     })();
     return () => {
@@ -50,12 +50,15 @@ export function PdfViewer({ url }: { url: string }) {
         canvas.width = viewport.width;
         canvas.height = viewport.height;
         const context = canvas.getContext("2d");
-        if (!context) return;
+        if (!context) {
+          setError("page");
+          return;
+        }
         renderTask = page.render({ canvasContext: context, viewport });
         await renderTask.promise;
       } catch {
         if (cancelled) return;
-        setError(PDF_ERROR_MESSAGE);
+        setError("page");
       } finally {
         renderTask = null;
       }
@@ -66,30 +69,33 @@ export function PdfViewer({ url }: { url: string }) {
     };
   }, [pageNumber, pageCount]);
 
-  if (error) return <p className={styles.pdfError}>{error}</p>;
+  function changePage(offset: number) {
+    setError(null);
+    setPageNumber((page) => page + offset);
+  }
+
+  if (error === "document") return <p className={styles.pdfError}>{PDF_ERROR_MESSAGE}</p>;
 
   return (
     <div className={styles.pdfPane}>
       <div className={styles.pdfCanvasWrap}>
-        <canvas ref={canvasRef} />
+        {error === "page" ? (
+          <p className={styles.pdfError} role="alert">
+            {PDF_ERROR_MESSAGE}
+          </p>
+        ) : (
+          <canvas ref={canvasRef} />
+        )}
       </div>
       {pageCount && (
         <div className={styles.pdfControls}>
-          <button
-            type="button"
-            onClick={() => setPageNumber((page) => Math.max(1, page - 1))}
-            disabled={pageNumber <= 1}
-          >
+          <button type="button" onClick={() => changePage(-1)} disabled={pageNumber <= 1}>
             ← Prev
           </button>
           <span>
             Page {pageNumber} of {pageCount}
           </span>
-          <button
-            type="button"
-            onClick={() => setPageNumber((page) => Math.min(pageCount, page + 1))}
-            disabled={pageNumber >= pageCount}
-          >
+          <button type="button" onClick={() => changePage(1)} disabled={pageNumber >= pageCount}>
             Next →
           </button>
         </div>
