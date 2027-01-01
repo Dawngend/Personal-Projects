@@ -7,8 +7,8 @@ const due: Today = {
   date: "2026-12-04",
   dueCount: 7,
   decks: [
-    { deckId: 3, name: "Linear Algebra", subject: "Math", due: 5 },
-    { deckId: 9, name: "ML Basics", subject: "AI", due: 2 },
+    { deckId: 3, name: "Linear Algebra", subject: "Math", due: 5, sessionSize: 5, catchUpDays: 1 },
+    { deckId: 9, name: "ML Basics", subject: "AI", due: 2, sessionSize: 2, catchUpDays: 1 },
   ],
 };
 
@@ -35,6 +35,7 @@ describe("Today panel", () => {
     expect(html).toContain("5 cards due");
     expect(html).toContain("ML Basics");
     expect(html.match(/>Start</g)).toHaveLength(2);
+    expect(html).not.toContain("for today");
   });
 
   it("uses the singular for one due card", () => {

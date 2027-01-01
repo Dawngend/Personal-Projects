@@ -372,7 +372,14 @@ class DeckService:
 
     def today(self) -> TodayReview:
         date = study.today().isoformat()
-        decks = [TodayDeck(**row) for row in self.cards.due_decks(date)]
+        decks = [
+            TodayDeck(
+                **row,
+                session_size=min(row["due"], study.DAILY_REVIEW_LIMIT),
+                catch_up_days=study.catch_up_days(row["due"]),
+            )
+            for row in self.cards.due_decks(date)
+        ]
         return TodayReview(date=date, due_count=sum(deck.due for deck in decks), decks=decks)
 
     def _summary(self, deck: Deck, counts: dict[str, tuple[int, int]], progress: dict[str, int]) -> DeckSummary:
@@ -722,16 +729,24 @@ class QuizService:
             card_ids = self.repository.missed_card_ids(from_session_id, deck_id)
         else:
             cards = self.cards.list_for_deck(deck_id)
+            today = study.today().isoformat()
+            due_cards = [card for card in cards if study.is_due(card, today)]
             if mode == "missed":
                 card_ids = [card.id for card in cards if card.last_result == "wrong"]
             elif mode == "due":
-                today = study.today().isoformat()
-                card_ids = [card.id for card in cards if card.srs_box > 0 and card.srs_due is not None and card.srs_due <= today]
+                card_ids = [card.id for card in study.cards_for_today(due_cards)]
             elif mode == "new":
+                if len(due_cards) > study.DAILY_REVIEW_LIMIT:
+                    raise HTTPException(
+                        status_code=422,
+                        detail={"code": "too_many_due", "message": f"New cards wait until this deck has {study.DAILY_REVIEW_LIMIT} or fewer due cards."},
+                    )
                 card_ids = [card.id for card in cards if card.srs_box == 0]
             else:
                 card_ids = [card.id for card in cards]
-        random.SystemRandom().shuffle(card_ids)
+        # A trimmed due session keeps its priority order; everything else is shuffled.
+        if not (mode == "due" and len(due_cards) > study.DAILY_REVIEW_LIMIT):
+            random.SystemRandom().shuffle(card_ids)
         if not card_ids:
             message = "No cards match this quiz mode"
             if mode == "due":

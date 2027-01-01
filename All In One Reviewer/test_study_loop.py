@@ -512,8 +512,8 @@ def test_today_is_read_only_and_lists_only_due_decks_in_descending_count(api):
     expected = {
         "date": "2026-12-04", "dueCount": 4,
         "decks": [
-            {"deckId": larger.id, "name": "Three due", "subject": "Math", "due": 3},
-            {"deckId": smaller.id, "name": "One due", "subject": "Science", "due": 1},
+            {"deckId": larger.id, "name": "Three due", "subject": "Math", "due": 3, "sessionSize": 3, "catchUpDays": 1},
+            {"deckId": smaller.id, "name": "One due", "subject": "Science", "due": 1, "sessionSize": 1, "catchUpDays": 1},
         ],
     }
     for _ in range(2):
@@ -775,3 +775,73 @@ def test_enumeration_feedback_names_an_extra_entry_or_the_wrong_order(api, value
     assert graded["correct"] is False
     assert graded["feedback"] == feedback
     assert graded["missedItems"] == missed
+
+
+def make_due_deck(settings, due_count, name="Behind"):
+    deck, cards = make_deck(settings, name=name, count=due_count)
+    for index, card in enumerate(cards):
+        due = (TODAY - timedelta(days=index + 1)).isoformat()
+        set_state(settings, card.id, 1, due, "correct")
+    return deck, cards
+
+
+@pytest.mark.parametrize("due_count, expected_size", [(30, 30), (31, 30), (212, 30)])
+def test_due_session_takes_at_most_the_daily_limit(api, due_count, expected_size):
+    client, settings = api
+    deck, _ = make_due_deck(settings, due_count)
+    assert start(client, deck.id, "due")["totalQuestions"] == expected_size
+
+
+def test_over_limit_due_session_takes_oldest_first_then_wrong_last_time(api):
+    client, settings = api
+    deck, cards = make_deck(settings, count=33)
+    # Cards 0-29 are due on distinct days (card 0 the oldest); 30 and 31 are due
+    # on the same later day, 31 was answered wrong; 32 is the newest.
+    for index, card in enumerate(cards[:30]):
+        set_state(settings, card.id, 1, (TODAY - timedelta(days=40 - index)).isoformat(), "correct")
+    same_day = (TODAY - timedelta(days=5)).isoformat()
+    set_state(settings, cards[30].id, 1, same_day, "correct")
+    set_state(settings, cards[31].id, 1, same_day, "wrong")
+    set_state(settings, cards[32].id, 1, TODAY.isoformat(), "correct")
+
+    def chosen_order():
+        session = start(client, deck.id, "due")
+        return json.loads(ApiRepository(settings.database_path).get_session(session["id"])["card_order"])
+
+    assert chosen_order() == [card.id for card in cards[:30]]
+
+    # Without the 30 oldest, the wrong card comes before the correct card of the same day.
+    for card in cards[:28]:
+        set_state(settings, card.id, 1, TODAY.isoformat(), "correct")
+    assert chosen_order()[:4] == [cards[28].id, cards[29].id, cards[31].id, cards[30].id]
+
+
+def test_new_cards_wait_until_the_due_pile_is_at_the_limit(api):
+    client, settings = api
+    deck, cards = make_due_deck(settings, 31)
+    new_card = CardRepository(settings.database_path).add(deck.id, NewCard("multiple_choice", "Fresh", "4", ["3", "4"]))
+    blocked = client.post("/api/v1/quiz-sessions", json={"deckId": deck.id, "mode": "new"})
+    assert blocked.status_code == 422
+    assert blocked.json()["error"]["code"] == "too_many_due"
+
+    set_state(settings, cards[0].id, 2, (TODAY + timedelta(days=3)).isoformat(), "correct")
+    session = start(client, deck.id, "new")
+    assert session["card"]["id"] == new_card.id
+
+
+def test_other_decks_are_not_trimmed_by_a_big_pile(api):
+    client, settings = api
+    make_due_deck(settings, 40, name="Behind")
+    small, _ = make_due_deck(settings, 5, name="Small")
+    fresh, _ = make_deck(settings, name="Fresh", count=2)
+    assert start(client, small.id, "due")["totalQuestions"] == 5
+    assert start(client, fresh.id, "new")["totalQuestions"] == 2
+
+
+def test_today_reports_session_size_and_days_to_catch_up(api):
+    client, settings = api
+    behind, _ = make_due_deck(settings, 212, name="Behind")
+    on_track, _ = make_due_deck(settings, 30, name="On track")
+    decks = {item["deckId"]: item for item in client.get("/api/v1/review/today").json()["decks"]}
+    assert (decks[behind.id]["due"], decks[behind.id]["sessionSize"], decks[behind.id]["catchUpDays"]) == (212, 30, 8)
+    assert (decks[on_track.id]["due"], decks[on_track.id]["sessionSize"], decks[on_track.id]["catchUpDays"]) == (30, 30, 1)

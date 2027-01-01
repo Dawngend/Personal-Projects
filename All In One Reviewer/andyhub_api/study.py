@@ -17,7 +17,22 @@ from datetime import date, datetime, timedelta, timezone
 
 MANILA = timezone(timedelta(hours=8), name="Asia/Manila")
 BOX_INTERVALS = (0, 1, 3, 7, 14, 30)
+DAILY_REVIEW_LIMIT = 30
 
 
 def today() -> date:
     return datetime.now(MANILA).date()
+
+
+def is_due(card, today_iso: str) -> bool:
+    return card.srs_box > 0 and card.srs_due is not None and card.srs_due <= today_iso
+
+
+def cards_for_today(due_cards: list) -> list:
+    """Oldest due date first; among the same date, cards answered wrong last time."""
+    oldest_first = sorted(due_cards, key=lambda card: (card.srs_due, card.last_result != "wrong"))
+    return oldest_first[:DAILY_REVIEW_LIMIT]
+
+
+def catch_up_days(due_count: int) -> int:
+    return -(-due_count // DAILY_REVIEW_LIMIT)

@@ -36,13 +36,38 @@ describe("Today screen", () => {
       {
         date: "2027-01-01",
         dueCount: 4,
-        decks: [{ deckId: 1, name: "Calculus", subject: "Math", due: 4 }],
+        decks: [
+          { deckId: 1, name: "Calculus", subject: "Math", due: 4, sessionSize: 4, catchUpDays: 1 },
+        ],
       },
       [deck(1, "Calculus", 0), deck(2, "Statistics", 6)],
     );
     expect(html.match(/>Start</g)).toHaveLength(1);
     expect(html).toContain("6 new");
     expect(html.indexOf("Calculus")).toBeLessThan(html.indexOf("Statistics"));
+  });
+
+  it("explains the catch-up and holds back new cards for a deck with a big pile", () => {
+    const html = render(
+      {
+        date: "2027-01-01",
+        dueCount: 212,
+        decks: [
+          {
+            deckId: 1,
+            name: "Calculus",
+            subject: "Math",
+            due: 212,
+            sessionSize: 30,
+            catchUpDays: 8,
+          },
+        ],
+      },
+      [{ ...deck(1, "Calculus", 6), progress: { new: 6, learning: 0, mastered: 0, due: 212 } }],
+    );
+    expect(html).toContain("30 of 212 for today. At this pace you catch up in 8 days.");
+    expect(html).toContain("New cards wait until 30 or fewer are due.");
+    expect(html).not.toContain("New cards to learn");
   });
 
   it("shows a calm message and one next step when nothing is due", () => {

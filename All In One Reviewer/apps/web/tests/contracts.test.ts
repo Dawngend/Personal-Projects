@@ -263,7 +263,9 @@ describe("Phase 2 API client contract", () => {
     const today = {
       date: "2026-12-04",
       dueCount: 3,
-      decks: [{ deckId: 2, name: "Algebra", subject: "Math", due: 3 }],
+      decks: [
+        { deckId: 2, name: "Algebra", subject: "Math", due: 3, sessionSize: 3, catchUpDays: 1 },
+      ],
     };
     expect(TodaySchema.parse(today)).toEqual(today);
     expect(TodaySchema.parse({ date: "2026-12-04", dueCount: 0, decks: [] }).decks).toEqual([]);

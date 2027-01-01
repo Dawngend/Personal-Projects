@@ -13,6 +13,24 @@ type TodayPanelProps = {
 
 const cards = (count: number) => `${count} ${count === 1 ? "card" : "cards"}`;
 
+type TodayDeck = Today["decks"][number];
+
+/** More cards are due than one session takes. */
+export const isBehind = (deck: TodayDeck) => deck.due > deck.sessionSize;
+
+function CatchUp({ deck }: { deck: TodayDeck }) {
+  if (!isBehind(deck)) return null;
+  return (
+    <>
+      <small>
+        {deck.sessionSize} of {deck.due} for today. At this pace you catch up in {deck.catchUpDays}{" "}
+        days.
+      </small>
+      <small>New cards wait until {deck.sessionSize} or fewer are due.</small>
+    </>
+  );
+}
+
 function TodayBody({ today, onStart, starting, nextStep }: Omit<TodayPanelProps, "startError">) {
   if (today.isLoading) return <p className={styles.state}>Checking what is due…</p>;
   if (today.isError || !today.data)
@@ -33,6 +51,7 @@ function TodayBody({ today, onStart, starting, nextStep }: Omit<TodayPanelProps,
             <small>
               {deck.subject} · {cards(deck.due)} due
             </small>
+            <CatchUp deck={deck} />
           </div>
           <button type="button" onClick={() => onStart(deck.deckId)} disabled={starting}>
             Start

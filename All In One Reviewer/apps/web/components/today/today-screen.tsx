@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { TodayPanel } from "@/components/deck/today-panel";
+import { TodayPanel, isBehind } from "@/components/deck/today-panel";
 import { api } from "@/lib/api";
 import type { DeckSummary } from "@/lib/contracts";
 import styles from "./today-screen.module.css";
@@ -54,6 +54,8 @@ type TodayViewProps = Omit<Parameters<typeof TodayPanel>[0], "nextStep"> & {
 };
 
 export function TodayView({ decks, ...panel }: TodayViewProps) {
+  const behindIds = new Set(panel.today.data?.decks.filter(isBehind).map((deck) => deck.deckId));
+  const decksToLearn = (decks ?? []).filter((deck) => !behindIds.has(deck.id));
   return (
     <main className={styles.page}>
       <header className={styles.header}>
@@ -62,7 +64,7 @@ export function TodayView({ decks, ...panel }: TodayViewProps) {
         </Link>
       </header>
       <TodayPanel {...panel} nextStep={nextStep(decks)} />
-      <NewCards decks={decksWithNewCards(decks ?? [])} />
+      <NewCards decks={decksWithNewCards(decksToLearn)} />
     </main>
   );
 }

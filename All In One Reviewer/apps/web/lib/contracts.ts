@@ -273,6 +273,8 @@ export const TodaySchema = z.object({
       name: z.string(),
       subject: z.string(),
       due: z.number().int(),
+      sessionSize: z.number().int(),
+      catchUpDays: z.number().int(),
     }),
   ),
 });

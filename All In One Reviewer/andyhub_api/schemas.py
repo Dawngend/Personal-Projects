@@ -85,6 +85,8 @@ class TodayDeck(ApiModel):
     name: str
     subject: str
     due: int
+    session_size: int
+    catch_up_days: int
 
 
 class TodayReview(ApiModel):
