@@ -275,10 +275,8 @@ describe("DeckWorkshop", () => {
         </QueryClientProvider>,
       );
     });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    await vi.waitFor(() => {
+    await vi.waitFor(async () => {
+      await flush();
       expect(container.textContent).toContain("The module library could not load.");
       expect(container.textContent).not.toContain("Your uploaded modules will appear here");
     });
@@ -293,19 +291,52 @@ describe("DeckWorkshop", () => {
         </QueryClientProvider>,
       );
     });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.waitFor(async () => {
+      await flush();
+      expect(container.textContent).toContain("Your uploaded modules will appear here");
     });
-    expect(container.textContent).toContain("Your uploaded modules will appear here");
 
     mockedApi.listModules.mockRejectedValueOnce(new Error("down"));
     await act(async () => {
       await queryClient.refetchQueries({ queryKey: ["modules"] });
-      await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    await vi.waitFor(() => {
+    await vi.waitFor(async () => {
+      await flush();
       expect(container.textContent).toContain("The module library could not load.");
       expect(container.textContent).not.toContain("Your uploaded modules will appear here");
+    });
+  });
+
+  it("keeps loaded modules visible when a background refetch fails", async () => {
+    const firstModule = makeModule("mod_1", "week1.pdf");
+    mockedApi.listModules.mockResolvedValueOnce([firstModule]);
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <DeckWorkshop />
+        </QueryClientProvider>,
+      );
+    });
+    await vi.waitFor(async () => {
+      await flush();
+      expect(
+        container.querySelectorAll('input[type="checkbox"]:not([name="includeSubjectMemory"])')
+          .length,
+      ).toBe(1);
+    });
+
+    mockedApi.listModules.mockRejectedValueOnce(new Error("down"));
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: ["modules"] });
+    });
+    await vi.waitFor(async () => {
+      await flush();
+      expect(container.textContent).toContain("The module library could not load.");
+      expect(container.textContent).toContain("week1.pdf");
+      expect(
+        container.querySelectorAll('input[type="checkbox"]:not([name="includeSubjectMemory"])')
+          .length,
+      ).toBe(1);
     });
   });
 

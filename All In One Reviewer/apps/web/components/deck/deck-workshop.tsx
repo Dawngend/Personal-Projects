@@ -140,7 +140,7 @@ export function DeckWorkshop() {
             {upload.isError && <p className="form-error">{upload.error.message}</p>}
             {modules.isLoading && <p className="truthful-status">Reading uploaded modules…</p>}
             {modules.isError && <p className="form-error">The module library could not load.</p>}
-            {!modules.isError && modules.data !== undefined && (
+            {modules.data !== undefined && (!modules.isError || modules.data.length > 0) && (
               <ModuleShelf
                 modules={modules.data}
                 selected={selectedModuleIds}
