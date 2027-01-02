@@ -60,6 +60,7 @@ export function ReviewerView({ moduleId }: { moduleId: string }) {
       (error) => {
         setIsStreaming(false);
         setStreamError(error.message);
+        if (!action) setInput(trimmed); // ready to send again
       },
     );
   }
