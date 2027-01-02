@@ -317,8 +317,6 @@ class ChatService:
             return
         history = self.repository.list_chat_messages(module_id)
 
-        self.repository.append_chat_message(module_id, "user", message)
-
         user_turn = message if action is None else f"{CHAT_ACTION_PROMPTS[action]}\n\n{message}".strip()
         system_prompt = f"{TUTOR_SYSTEM_PROMPT}\n\n--- MODULE CONTENT ---\n{module_text}"
         messages = [{"role": "system", "content": system_prompt}]
@@ -339,6 +337,7 @@ class ChatService:
             if delta:
                 collected.append(delta)
                 yield delta
+        self.repository.append_chat_message(module_id, "user", message)
         self.repository.append_chat_message(module_id, "assistant", "".join(collected))
 
     @staticmethod
