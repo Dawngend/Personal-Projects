@@ -51,7 +51,12 @@ export function ModuleDropzone({ disabled, onFiles }: Props) {
         accept=".pdf,.pptx,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation"
         multiple
         hidden
-        onChange={(event) => event.target.files && accept(event.target.files)}
+        onChange={(event) => {
+          if (event.target.files) accept(event.target.files);
+          // Browsers skip `change` when the same file is picked again, so clear the
+          // input (after the files are copied) to let a student retry a failed upload.
+          event.target.value = "";
+        }}
       />
       <span aria-hidden="true">＋</span>
       <strong>Drop course material here</strong>
