@@ -39,12 +39,12 @@ export function DeckWorkshop() {
   });
   const upload = useMutation({
     mutationFn: api.uploadModules,
-    onSuccess: (newModules) => {
-      queryClient.invalidateQueries({ queryKey: ["modules"] });
+    onSuccess: (newModules) =>
       setSelectedModuleIds((current) => [
         ...new Set([...current, ...newModules.map((module) => module.id)]),
-      ]);
-    },
+      ]),
+    // Also after a failure: the files before the failed one are on the server.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["modules"] }),
   });
   const generation = useMutation({ mutationFn: api.startGeneration, onSuccess: setJob });
   const totalQuestions = form.watch("totalQuestions") || 20;

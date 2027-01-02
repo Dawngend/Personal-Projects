@@ -53,9 +53,7 @@ async function request<T>(
   const body = await response.json().catch(() => null);
   if (!response.ok) {
     const fallback =
-      response.status === 403
-        ? "Only the owner can delete notes."
-        : "AndyHub API is unavailable.";
+      response.status === 403 ? "Only the owner can delete notes." : "AndyHub API is unavailable.";
     throw new ApiError(body?.error?.message ?? fallback, response.status);
   }
   return parse ? parse(body) : (body as T);
@@ -66,12 +64,18 @@ export const api = {
     request("/modules", undefined, (body) =>
       (body as { items: unknown[] }).items.map((item) => ModuleSchema.parse(item)),
     ),
-  uploadModules: (files: File[]) => {
-    const form = new FormData();
-    files.forEach((file) => form.append("files", file));
-    return request("/modules", { method: "POST", body: form }, (body) =>
-      (body as { items: unknown[] }).items.map((item) => ModuleSchema.parse(item)),
-    );
+  // One request per file: together, two big PDFs go over the server's 25 MB request limit.
+  uploadModules: async (files: File[]) => {
+    const uploaded: ModuleItem[] = [];
+    for (const file of files) {
+      const form = new FormData();
+      form.append("files", file);
+      const items = await request("/modules", { method: "POST", body: form }, (body) =>
+        (body as { items: unknown[] }).items.map((item) => ModuleSchema.parse(item)),
+      );
+      uploaded.push(...items);
+    }
+    return uploaded;
   },
   listDecks: () =>
     request("/decks?limit=100", undefined, (body) =>
