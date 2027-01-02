@@ -100,3 +100,18 @@ def test_owner_key_setting_is_configured_for_production_and_example_env() -> Non
     for line in example_env.splitlines():
         if line.startswith("ANDYHUB_OWNER_KEY="):
             assert line == "ANDYHUB_OWNER_KEY="
+
+
+def test_class_code_setting_is_configured_for_production_and_example_env() -> None:
+    production_compose = (
+        PROJECT_ROOT / "deploy/production/compose.production.yaml"
+    ).read_text(encoding="utf-8")
+    example_env = (
+        PROJECT_ROOT / "deploy/staging/.env.staging.example"
+    ).read_text(encoding="utf-8")
+
+    assert "ANDYHUB_CLASS_CODE: ${ANDYHUB_CLASS_CODE:-}" in production_compose
+    assert "ANDYHUB_CLASS_CODE=" in example_env
+    for line in example_env.splitlines():
+        if line.startswith("ANDYHUB_CLASS_CODE="):
+            assert line == "ANDYHUB_CLASS_CODE="

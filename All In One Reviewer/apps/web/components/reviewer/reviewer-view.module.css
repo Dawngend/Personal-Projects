@@ -96,6 +96,48 @@
   color: var(--error-carmine);
   padding: 40px;
 }
+.classCodeForm {
+  margin: auto;
+  max-width: 360px;
+  padding: 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.classCodeForm p {
+  margin: 0;
+  line-height: 1.5;
+}
+.classCodeForm label {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.classCodeRow {
+  display: flex;
+  gap: 8px;
+}
+.classCodeRow input {
+  flex: 1;
+  border: 1px solid var(--mist-line);
+  background: rgba(255, 255, 255, 0.9);
+  padding: 10px 12px;
+}
+.classCodeRow button {
+  border: 1px solid var(--graphite);
+  background: var(--graphite);
+  color: var(--mist-paper);
+  padding: 10px 16px;
+  font-weight: 700;
+}
+.classCodeRow button:disabled {
+  opacity: 0.5;
+}
+.classCodeError {
+  color: var(--error-carmine);
+}
 .chatPane {
   display: flex;
   flex-direction: column;

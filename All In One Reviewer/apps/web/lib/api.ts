@@ -163,6 +163,17 @@ export const api = {
     request(`/modules/${moduleId}/chat`, undefined, (body) =>
       (body as unknown[]).map((item) => ChatMessageSchema.parse(item)),
     ),
+  submitClassCode: async (code: string): Promise<void> => {
+    const response = await fetch(`${API_BASE}/class-code`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ code }),
+    });
+    if (response.ok) return;
+    const body = await response.json().catch(() => null);
+    throw new ApiError(body?.error?.message ?? "AndyHub API is unavailable.", response.status);
+  },
 };
 
 export function moduleFileUrl(moduleId: string): string {

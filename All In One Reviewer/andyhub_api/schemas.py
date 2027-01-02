@@ -339,6 +339,10 @@ class ChatRequest(ApiModel):
     action: ChatAction | None = None
 
 
+class ClassCodeRequest(ApiModel):
+    code: str
+
+
 class MissedCard(ApiModel):
     id: int
     prompt: str

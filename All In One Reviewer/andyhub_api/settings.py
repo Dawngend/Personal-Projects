@@ -20,6 +20,7 @@ class Settings:
     max_active_jobs: int = 3
     chat_requests_per_minute: int = 20
     owner_key: str = ""
+    class_code: str = ""
 
     @property
     def resolved_course_memory_directory(self) -> Path:
@@ -59,6 +60,7 @@ class Settings:
             max_active_jobs=int(os.environ.get("ANDYHUB_MAX_ACTIVE_JOBS", 3)),
             chat_requests_per_minute=int(os.environ.get("ANDYHUB_CHAT_REQUESTS_PER_MINUTE", 20)),
             owner_key=os.environ.get("ANDYHUB_OWNER_KEY", "").strip(),
+            class_code=os.environ.get("ANDYHUB_CLASS_CODE", "").strip(),
         )
 
 

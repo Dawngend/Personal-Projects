@@ -249,4 +249,94 @@ describe("PdfViewer", () => {
     expect(container.textContent).toBe("This PDF could not be rendered.");
     expect(container.querySelector("button, canvas")).toBeNull();
   });
+
+  it("shows the class code form on 401, keeps typed input on wrong code, and loads the PDF on right code", async () => {
+    const unauthorized = Object.assign(new Error("Unexpected server response (401)"), {
+      name: "UnexpectedResponseException",
+      status: 401,
+    });
+    const pdf = createMockPdf();
+    getDocumentMock
+      .mockReset()
+      .mockReturnValueOnce({ promise: Promise.reject(unauthorized) })
+      .mockReturnValueOnce({ promise: Promise.resolve(pdf.documentProxy) });
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ error: { code: "wrong_class_code", message: "That code is not right." } }),
+          { status: 403, headers: { "Content-Type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await mountViewer();
+
+    expect(container.textContent).toContain("Enter your class code to open this file.");
+    const label = container.querySelector("label");
+    const input = container.querySelector("input") as HTMLInputElement;
+    expect(label).not.toBeNull();
+    expect(input).not.toBeNull();
+    expect(label?.getAttribute("for")).toBe(input.id);
+    expect(getButton("Open")).not.toBeNull();
+
+    const setInputValue = (value: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+
+    await act(async () => {
+      setInputValue("wrong code");
+    });
+    await act(async () => {
+      getButton("Open").click();
+    });
+
+    expect(fetchMock).toHaveBeenNthCalledWith(1, "/api/v1/class-code", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ code: "wrong code" }),
+    });
+    expect(container.querySelector("[role=alert]")?.textContent).toBe("That code is not right.");
+    expect(input.value).toBe("wrong code");
+
+    await act(async () => {
+      setInputValue("MATH 2027");
+    });
+    await act(async () => {
+      getButton("Open").click();
+    });
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+
+    expect(fetchMock).toHaveBeenNthCalledWith(2, "/api/v1/class-code", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ code: "MATH 2027" }),
+    });
+    expect(getDocumentMock).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain("Page 1 of 3");
+    expect(container.querySelector("canvas")).not.toBeNull();
+    expect(container.querySelector("input")).toBeNull();
+  });
+
+  it("keeps the standard error for non-401 HTTP failures", async () => {
+    const serverError = Object.assign(new Error("Unexpected server response (500)"), {
+      name: "UnexpectedResponseException",
+      status: 500,
+    });
+    getDocumentMock.mockImplementation(() => ({
+      promise: Promise.reject(serverError),
+    }));
+    await mountViewer();
+
+    expect(container.textContent).toBe("This PDF could not be rendered.");
+    expect(container.querySelector("input, button, canvas")).toBeNull();
+  });
 });

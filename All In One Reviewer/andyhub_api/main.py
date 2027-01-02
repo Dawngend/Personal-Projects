@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import hashlib
 import hmac
 import json
 import logging
@@ -24,6 +25,7 @@ from .persistence import ApiRepository
 from .schemas import (
     ChatMessage,
     ChatRequest,
+    ClassCodeRequest,
     DeckDetail,
     DeckSummary,
     GenerationJob,
@@ -50,6 +52,10 @@ from .structured_logging import configure_logging, log_event
 
 
 LOGGER = logging.getLogger("andyhub.api")
+CLASS_CODE_COOKIE_NAME = "andyhub_class"
+CLASS_CODE_COOKIE_PATH = "/api/v1/modules"
+CLASS_CODE_COOKIE_MAX_AGE = 180 * 24 * 60 * 60
+_CLASS_CODE_HMAC_MESSAGE = b"andyhub-class-code-v1"
 
 
 def create_app(
@@ -181,8 +187,34 @@ def create_app(
             raise HTTPException(status_code=422, detail={"code": "no_files", "message": "At least one file is required"})
         return ModuleList(items=[await module_service.store(upload) for upload in files])
 
+    @app.post("/api/v1/class-code", status_code=204)
+    def submit_class_code(request: ClassCodeRequest) -> Response:
+        if not _normalize_class_code(settings.class_code):
+            return Response(status_code=204)
+        if not _has_valid_class_code(request.code, settings.class_code):
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "wrong_class_code", "message": "That code is not right."},
+            )
+        response = Response(status_code=204)
+        response.set_cookie(
+            key=CLASS_CODE_COOKIE_NAME,
+            value=_class_code_token(settings.class_code),
+            max_age=CLASS_CODE_COOKIE_MAX_AGE,
+            path=CLASS_CODE_COOKIE_PATH,
+            httponly=True,
+            secure=production,
+            samesite="lax",
+        )
+        return response
+
     @app.get("/api/v1/modules/{module_id}/file")
-    def get_module_file(module_id: str) -> FileResponse:
+    def get_module_file(module_id: str, request: Request) -> FileResponse:
+        if not _has_valid_class_cookie(request.cookies.get(CLASS_CODE_COOKIE_NAME), settings.class_code):
+            raise HTTPException(
+                status_code=401,
+                detail={"code": "class_code_required", "message": "Enter your class code to open this file."},
+            )
         module, path = module_service.resolve_file(module_id)
         return FileResponse(path, media_type=module.media_type, filename=module.filename)
 
@@ -320,6 +352,35 @@ def _has_valid_owner_key(provided: str | None, expected: str) -> bool:
     if not expected or provided is None:
         return False
     return hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
+
+
+def _normalize_class_code(value: str) -> str:
+    return value.strip().casefold()
+
+
+def _class_code_token(class_code: str) -> str:
+    # HMAC keyed by the class code invalidates existing cookies when the setting rotates.
+    key = _normalize_class_code(class_code).encode("utf-8")
+    return hmac.new(key, _CLASS_CODE_HMAC_MESSAGE, hashlib.sha256).hexdigest()
+
+
+def _has_valid_class_code(provided: str, expected: str) -> bool:
+    return hmac.compare_digest(
+        _normalize_class_code(provided).encode("utf-8"),
+        _normalize_class_code(expected).encode("utf-8"),
+    )
+
+
+def _has_valid_class_cookie(cookie: str | None, class_code: str) -> bool:
+    expected = _normalize_class_code(class_code)
+    if not expected:
+        return True
+    if not cookie:
+        return False
+    return hmac.compare_digest(
+        cookie.encode("utf-8"),
+        _class_code_token(expected).encode("utf-8"),
+    )
 
 
 def _groq_is_configured() -> bool:

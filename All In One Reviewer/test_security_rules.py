@@ -506,3 +506,89 @@ def test_settings_defaults_reads_owner_key(monkeypatch):
 
     monkeypatch.setenv("ANDYHUB_OWNER_KEY", "   ")
     assert Settings.defaults().owner_key == ""
+
+
+def test_settings_defaults_reads_class_code(monkeypatch):
+    monkeypatch.delenv("ANDYHUB_CLASS_CODE", raising=False)
+    assert Settings.defaults().class_code == ""
+
+    monkeypatch.setenv("ANDYHUB_CLASS_CODE", "  math 2027  ")
+    assert Settings.defaults().class_code == "math 2027"
+
+    monkeypatch.setenv("ANDYHUB_CLASS_CODE", "   ")
+    assert Settings.defaults().class_code == ""
+
+
+def test_module_file_opens_without_cookie_when_class_code_is_empty(client_factory):
+    with client_factory(class_code="") as client:
+        module_id = _upload_pdf_module(client)
+
+        file_response = client.get(f"/api/v1/modules/{module_id}/file")
+        assert file_response.status_code == 200
+        assert file_response.content == b"%PDF-1.4\nnotes.pdf"
+
+        code_response = client.post("/api/v1/class-code", json={"code": "anything"})
+        assert code_response.status_code == 204
+        assert "set-cookie" not in code_response.headers
+
+
+def test_module_file_requires_class_code_cookie(client_factory):
+    with client_factory(class_code="math 2027") as client:
+        module_id = _upload_pdf_module(client)
+
+        # Other endpoints remain unlocked.
+        assert client.get("/api/v1/modules").status_code == 200
+        assert client.get(f"/api/v1/modules/{module_id}/chat").status_code == 200
+
+        locked = client.get(f"/api/v1/modules/{module_id}/file")
+        assert locked.status_code == 401
+        assert locked.json()["error"]["code"] == "class_code_required"
+
+        wrong = client.post("/api/v1/class-code", json={"code": "wrong 2027"})
+        assert wrong.status_code == 403
+        assert wrong.json()["error"]["code"] == "wrong_class_code"
+        assert "set-cookie" not in wrong.headers
+        assert client.get(f"/api/v1/modules/{module_id}/file").status_code == 401
+
+        unlocked = client.post("/api/v1/class-code", json={"code": " MATH 2027 "})
+        assert unlocked.status_code == 204
+        assert "andyhub_class" in unlocked.cookies
+
+        opened = client.get(f"/api/v1/modules/{module_id}/file")
+        assert opened.status_code == 200
+        assert opened.content == b"%PDF-1.4\nnotes.pdf"
+
+
+def test_old_class_code_cookie_fails_after_code_changes(client_factory):
+    with client_factory(class_code="math 2027") as first_client:
+        module_id = _upload_pdf_module(first_client)
+        unlocked = first_client.post("/api/v1/class-code", json={"code": "math 2027"})
+        assert unlocked.status_code == 204
+        old_cookie = unlocked.cookies["andyhub_class"]
+
+    with client_factory(class_code="physics 2027") as rotated_client:
+        rotated_client.cookies.set("andyhub_class", old_cookie)
+        response = rotated_client.get(f"/api/v1/modules/{module_id}/file")
+        assert response.status_code == 401
+        assert response.json()["error"]["code"] == "class_code_required"
+
+
+@pytest.mark.parametrize(("environment", "expect_secure"), [("development", False), ("production", True)])
+def test_class_code_cookie_attributes_and_opaque_value(client_factory, environment, expect_secure):
+    with client_factory(environment=environment, class_code="math 2027") as client:
+        response = client.post("/api/v1/class-code", json={"code": "math 2027"})
+        assert response.status_code == 204
+
+        cookie_value = response.cookies["andyhub_class"]
+        assert len(cookie_value) == 64
+        assert "math" not in cookie_value.casefold()
+        assert "2027" not in cookie_value
+
+        set_cookie = response.headers["set-cookie"]
+        attributes = [part.strip() for part in set_cookie.split(";")[1:]]
+        lowered = [part.casefold() for part in attributes]
+        assert "httponly" in lowered
+        assert "samesite=lax" in lowered
+        assert "path=/api/v1/modules" in lowered
+        assert f"max-age={180 * 24 * 60 * 60}" in lowered
+        assert ("secure" in lowered) is expect_secure
