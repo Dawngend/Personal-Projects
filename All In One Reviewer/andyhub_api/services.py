@@ -505,8 +505,8 @@ class GenerationService:
                 valid_cards=valid_cards, persist_deck=deps.persist_deck,
             )
             self.decks.set_module_ids(deck_id, [module.id for module in resolved])
-            _remember_chunks(deps, job["deck_name"], job["subject"], preparation.chunks)
             self._update_job(job["id"], status="complete", stage="complete", progress=100, message="Deck ready", cards_received=len(raw_cards), cards_valid=len(valid_cards), deck_id=deck_id)
+            _remember_chunks(deps, job["deck_name"], job["subject"], preparation.chunks)
             log_event(
                 LOGGER,
                 "generation_job_completed",
@@ -683,12 +683,12 @@ class NoteService:
                 job["title"], job["subject"], [module.id for module in resolved],
                 content.model_dump(mode="json"),
             )
-            _remember_chunks(deps, job["title"], job["subject"], preparation.chunks)
             self._update_job(
                 job["id"], status="complete", stage="complete", progress=100,
                 message="Notes ready", sections_received=received, sections_valid=valid,
                 note_id=note_id,
             )
+            _remember_chunks(deps, job["title"], job["subject"], preparation.chunks)
             log_event(
                 LOGGER, "note_job_completed", service="worker", job_id=job["id"],
                 stage="complete", duration_ms=round((time.perf_counter() - started) * 1000, 2),
