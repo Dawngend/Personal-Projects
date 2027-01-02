@@ -287,7 +287,6 @@ def test_pdf_ocr_limit_keeps_later_text(tmp_path, monkeypatch, scanned_pages):
     assert text.count("Scanned text") == 150
     assert text.count("OCR stopped after 150 pages") == (1 if scanned_pages > 150 else 0)
     assert "Conclusion" in text
-    assert cache.read_text(encoding="utf-8") == text
 
 
 def test_extract_pptx_skips_tiff_and_keeps_slide_text(tmp_path, monkeypatch):

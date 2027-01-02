@@ -2,6 +2,7 @@ import os
 import io
 import hashlib
 from pathlib import Path
+from uuid import uuid4
 import pdfplumber
 import pytesseract
 from PIL import Image
@@ -83,10 +84,6 @@ def extract_text_from_pdf(file_path, cache_file):
                         page_text += f"OCR stopped after {MAX_OCR_PAGES} pages. Later images were not scanned.\n\n"
 
                 extracted_text += page_text
-                
-                # INCREMENTAL SAVE: Write to hard drive immediately!
-                with open(cache_file, "a", encoding="utf-8") as f:
-                    f.write(page_text)
 
         return extracted_text
     except PdfPageLimitError:
@@ -117,14 +114,19 @@ def extract_text_from_pptx(file_path, cache_file):
                         
             slide_text += "\n--- Next Slide ---\n\n"
             extracted_text += slide_text
-            
-            # INCREMENTAL SAVE: Write to hard drive immediately!
-            with open(cache_file, "a", encoding="utf-8") as f:
-                f.write(slide_text)
 
         return extracted_text
     except Exception as e:
         return f"Error reading PPTX: {e}"
+
+
+def _save_cache(cache_file, text):
+    # Write to a temp file and rename it so no reader ever sees a half-written cache.
+    temp_file = f"{cache_file}.{uuid4().hex}.tmp"
+    with open(temp_file, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(temp_file, cache_file)
+
 
 def process_module_file_v2(file_path):
     """Extract a supported module, reusing a local content-hash cache when possible."""
@@ -137,12 +139,10 @@ def process_module_file_v2(file_path):
     
     # Check if a saved text file already exists.
     #
-    # Existence alone is not enough. Extraction appends to this file page by
-    # page, so a run that failed or was interrupted leaves an empty or partial
-    # file behind. Treating that as a complete extraction permanently skips
-    # OCR for that module: it can never recover, and generation silently
-    # produces nothing. An empty cache entry is therefore a miss, and the
-    # stale file is removed so the extraction below can rewrite it.
+    # The cache is only written after a full extraction succeeds, but older
+    # runs appended page by page and could leave an empty file behind. An
+    # empty cache entry is therefore a miss, and the stale file is removed so
+    # the extraction below can rewrite it.
     if os.path.exists(cache_file):
         with open(cache_file, "r", encoding="utf-8") as f:
             cached = f.read()
@@ -157,9 +157,13 @@ def process_module_file_v2(file_path):
 
     if file_extension == '.pdf':
         print(f"Processing PDF: {file_path}...")
-        return extract_text_from_pdf(file_path, cache_file)
+        result = extract_text_from_pdf(file_path, cache_file)
     elif file_extension == '.pptx':
         print(f"Processing PPTX: {file_path}...")
-        return extract_text_from_pptx(file_path, cache_file)
+        result = extract_text_from_pptx(file_path, cache_file)
     else:
         return "Unsupported file type. Please upload a PDF or PPTX."
+
+    if not result.startswith("Error") and result.strip():
+        _save_cache(cache_file, result)
+    return result

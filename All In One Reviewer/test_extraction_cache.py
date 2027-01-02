@@ -16,8 +16,10 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import extractor
 
@@ -30,6 +32,9 @@ class ExtractionCacheTests(unittest.TestCase):
         self.module.write_bytes(b"%PDF-1.4 fake")
         self.cache_dir = self.root / "cache"
         self.cache_dir.mkdir()
+        cache_dir_patch = patch.object(extractor, "EXTRACTION_CACHE_DIR", self.cache_dir)
+        cache_dir_patch.start()
+        self.addCleanup(cache_dir_patch.stop)
 
     def tearDown(self) -> None:
         self.temporary.cleanup()
@@ -112,10 +117,48 @@ class ExtractionCacheTests(unittest.TestCase):
             ):
                 extractor.process_module_file_v2(str(self.module))
 
-            self.assertFalse(
-                cache_file.exists(),
-                "the stale empty entry must be cleared, not left to be re-read",
+            self.assertEqual(
+                cache_file.read_text(encoding="utf-8"),
+                "recovered text",
+                "the stale empty entry must be replaced, not left to be re-read",
             )
+
+    @staticmethod
+    def _page(text):
+        return Mock(**{"extract_text.return_value": text})
+
+    @staticmethod
+    def _bad_page():
+        return Mock(**{"extract_text.side_effect": RuntimeError("bad page")})
+
+    def _open_pdf_with(self, pages):
+        return Mock(return_value=nullcontext(SimpleNamespace(pages=pages)))
+
+    def test_failed_extraction_is_not_cached(self):
+        broken = [self._page("A" * 60), self._page("B" * 60), self._bad_page()]
+        with patch.object(extractor.pdfplumber, "open", self._open_pdf_with(broken)):
+            first = extractor.process_module_file_v2(str(self.module))
+
+        self.assertTrue(first.startswith("Error reading PDF"))
+        self.assertEqual(list(self.cache_dir.iterdir()), [])
+
+        fixed = [self._page("A" * 60), self._page("B" * 60), self._page("C" * 60)]
+        with patch.object(extractor.pdfplumber, "open", self._open_pdf_with(fixed)):
+            second = extractor.process_module_file_v2(str(self.module))
+
+        self.assertIn("C" * 60, second)
+
+    def test_successful_extraction_is_cached_whole_and_reused(self):
+        pages = [self._page("A" * 60), self._page("B" * 60), self._page("C" * 60)]
+        open_pdf = self._open_pdf_with(pages)
+        with patch.object(extractor.pdfplumber, "open", open_pdf):
+            first = extractor.process_module_file_v2(str(self.module))
+            self.assertEqual(self._cache_path().read_text(encoding="utf-8"), first)
+
+            second = extractor.process_module_file_v2(str(self.module))
+
+        self.assertEqual(second, first)
+        open_pdf.assert_called_once()
 
 
 class GroqModelConfigurationTests(unittest.TestCase):
