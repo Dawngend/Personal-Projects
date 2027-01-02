@@ -73,7 +73,7 @@ class GenerationJobTests(unittest.TestCase):
         self.sent_texts: list[str] = []
         self.saved_memory: list[tuple[str, str, list[str]]] = []
         self.cards = RAW_CARDS
-        self.memory_error: Exception | None = None
+        self.memory_error: BaseException | None = None
 
         def get_context(chunk: str, subject: str) -> str:
             self.context_calls.append((chunk, subject))
@@ -234,6 +234,47 @@ class GenerationJobTests(unittest.TestCase):
         job = self.run_note()
         self.assertEqual(job["status"], "complete", job)
         self.assertIsInstance(job["noteId"], int)
+
+    def test_worker_killed_saving_memory_does_not_duplicate_the_deck(self) -> None:
+        class WorkerKilled(BaseException):
+            pass
+
+        self.memory_error = WorkerKilled()
+        body = {
+            "deckName": "Finals", "subject": "Math", "moduleIds": [self.module_id],
+            "questionStyle": "mixed", "totalQuestions": 3,
+        }
+        job_id = self.client.post("/api/v1/generation-jobs", json=body).json()["id"]
+        service = self.app.state.generation_service
+        with self.assertRaises(WorkerKilled):
+            service.run_pending_once()
+
+        self.memory_error = None
+        service.run_pending_once()
+
+        self.assertEqual(len(DeckRepository(self.settings.database_path).list()), 1)
+        job = self.client.get(f"/api/v1/generation-jobs/{job_id}").json()
+        self.assertEqual(job["status"], "complete", job)
+
+    def test_worker_killed_saving_memory_does_not_duplicate_the_note(self) -> None:
+        class WorkerKilled(BaseException):
+            pass
+
+        self.memory_error = WorkerKilled()
+        body = {"title": "Finals", "subject": "Math", "moduleIds": [self.module_id]}
+        job_id = self.client.post("/api/v1/note-jobs", json=body).json()["id"]
+        service = self.app.state.note_service
+        with self.assertRaises(WorkerKilled):
+            service.run_pending_once()
+
+        self.memory_error = None
+        service.run_pending_once()
+
+        notes = self.client.get("/api/v1/notes")
+        self.assertEqual(notes.status_code, 200, notes.text)
+        self.assertEqual(len(notes.json()), 1)
+        job = self.client.get(f"/api/v1/note-jobs/{job_id}").json()
+        self.assertEqual(job["status"], "complete", job)
 
 
 class JobTableMigrationTests(unittest.TestCase):
