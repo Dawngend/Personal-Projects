@@ -260,7 +260,43 @@ describe("DeckWorkshop", () => {
     it("labels the box in plain words", async () => {
       await renderWorkshop([]);
       expect(container.textContent).toContain("Also use earlier files from this subject");
+      await vi.waitFor(() => {
+        expect(container.textContent).toContain("Your uploaded modules will appear here");
+      });
     });
+  });
+
+  it("shows an error instead of the empty shelf when the module list fails to load", async () => {
+    mockedApi.listModules.mockRejectedValue(new Error("down"));
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <DeckWorkshop />
+        </QueryClientProvider>,
+      );
+    });
+    await vi.waitFor(async () => {
+      await flush();
+      expect(container.textContent).toContain("The module library could not load.");
+      expect(container.textContent).not.toContain("Your uploaded modules will appear here");
+    });
+  });
+
+  it("shows a loading message instead of the empty shelf while modules load", async () => {
+    mockedApi.listModules.mockReturnValue(new Promise(() => {}));
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <DeckWorkshop />
+        </QueryClientProvider>,
+      );
+    });
+    expect(container.textContent).toContain("Reading uploaded modules…");
+    expect(container.textContent).not.toContain("Your uploaded modules will appear here");
+    expect(
+      container.querySelectorAll('input[type="checkbox"]:not([name="includeSubjectMemory"])')
+        .length,
+    ).toBe(0);
   });
 
   it("permits another submission after a generation job fails", async () => {
