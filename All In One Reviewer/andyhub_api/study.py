@@ -1,9 +1,9 @@
 """Leitner calendar: every pass schedules once; in-card retries do not.
 
 Correct first tries advance through 1, 3, 7, 14, and 30-day intervals.
-Repeating a correct answer before the due date keeps the current schedule.
+A correct answer before the due date keeps the current box and due date.
 Wrong first tries (including reveals) reset to box 1, due tomorrow.
-A miss followed by a first-try correct return ends in box 2, due in 3 days.
+A miss followed by a correct return stays in box 1, due tomorrow.
 Manila is UTC+08:00 with no daylight saving time.
 
 quiz_attempts.pass_index stores the last attempted card_order position so a

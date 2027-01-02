@@ -145,7 +145,7 @@ def test_wrong_card_waits_behind_future_cards_and_first_try_return_schedules(api
     assert session["requeued"] == 0  # The current return is not waiting.
     assert session["complete"] is False
     assert answer(client, session)["correct"] is True
-    assert state(settings, missed_id) == (2, "2026-12-07", "correct")
+    assert state(settings, missed_id) == (1, "2026-12-05", "correct")
     session = advance(client, session)
     assert session["complete"] is True
     assert session["card"] is None
@@ -234,7 +234,7 @@ def test_queue_and_per_pass_resolution_survive_a_new_app(api):
         restored = reloaded.get(f"/api/v1/quiz-sessions/{session['id']}").json()
         assert restored == session
         assert answer(reloaded, restored)["correct"] is True
-        assert state(settings, missed_id) == (2, "2026-12-07", "correct")
+        assert state(settings, missed_id) == (1, "2026-12-05", "correct")
         assert advance(reloaded, restored)["complete"] is True
 
 
@@ -264,7 +264,7 @@ def test_first_try_correct_uses_capped_leitner_intervals(api, initial_box, expec
     "days_until_due,last_result,expected_box,expected_days",
     [
         (4, "correct", 3, 4),
-        (4, "wrong", 4, 14),
+        (4, "wrong", 3, 4),
         (0, "correct", 4, 14),
         (-1, "correct", 4, 14),
     ],
@@ -320,6 +320,42 @@ def test_straight_back_return_keeps_the_miss(api):
     assert state(settings, card_id) == missed
     assert advance(client, session)["complete"] is True
     assert start(client, deck.id, "missed")["totalQuestions"] == 1
+
+
+def test_missed_new_card_returns_tomorrow_like_a_known_card(api):
+    client, settings = api
+    deck, _ = make_deck(settings, count=2)
+    session = start(client, deck.id)
+    missed_id = session["card"]["id"]
+    answer(client, session, "3")
+    answer(client, session, "4")
+    session = advance(client, session)
+    answer(client, session, "4")
+    session = advance(client, session)
+
+    assert session["card"]["id"] == missed_id
+    assert session["currentIndex"] == 2
+    assert answer(client, session, "4")["correct"] is True
+    assert state(settings, missed_id) == (1, "2026-12-05", "correct")
+
+
+def test_practice_missed_right_after_a_straight_back_return_does_not_promote(api):
+    client, settings = api
+    deck, cards = make_deck(settings)
+    card_id = cards[0].id
+    session = start(client, deck.id)
+    answer(client, session, "3")
+    answer(client, session, "4")
+    session = advance(client, session)
+    answer(client, session, "4")
+    assert advance(client, session)["complete"] is True
+    assert state(settings, card_id) == (1, "2026-12-05", "wrong")
+
+    request = {"deckId": deck.id, "mode": "missed", "fromSessionId": session["id"]}
+    practice = client.post("/api/v1/quiz-sessions", json=request)
+    assert practice.status_code == 200, practice.text
+    assert answer(client, practice.json(), "4")["correct"] is True
+    assert state(settings, card_id) == (1, "2026-12-05", "correct")
 
 
 def test_repeated_solved_answers_and_reveals_do_not_reschedule(api, monkeypatch):

@@ -495,7 +495,7 @@ class ApiRepository:
             return
         box, due, last_result = row
         today = study.today()
-        if correct and last_result == "correct" and due is not None and due > today.isoformat():
+        if correct and due is not None and due > today.isoformat():
             connection.execute("UPDATE cards SET last_result = 'correct' WHERE id = ?", (card_id,))
             return
         box = min(box + 1, 5) if correct else 1
